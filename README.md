@@ -14,10 +14,13 @@ Build from an old (~ 10 years old) code base and Claude help.
 - Rtc & Bram: synchronised for NetBSD or os-9/68k
 - Lance ethernet with libslirp configured as Qemu (ssh -p 2222 user@localhost, scp -P 2222 ... works from host, remote X display also)
 - New : frame buffer inspired from [LINK](https://github.com/hha0x617/Em68030-Guest-NetBSD)
-- Xcode project, can be compiled from Build on Linux, NetBSD and MacOs
+- Xcode project, it can be compiled from Build on Linux, NetBSD and MacOs, see Makefiles
+
 You need to download the 147-Bug v2.42 image file somewhere (v2.50 is bugged for scsi)
+
 You need to install SDL3 and libslirp.
-On mac, for SDL3 use a framework and for libslirp you can compiled it yoursel -> /usr/local/lib
+
+On mac, for SDL3 use a framework and for libslirp you can compile it yoursel -> /usr/local/lib
 
 Main window :
 - left click : show next serial SDL emulated VT100 terminal (0(console) -> 1 -> 2-> 3 -> 0 ...)
