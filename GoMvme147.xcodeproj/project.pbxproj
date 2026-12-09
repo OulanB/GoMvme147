@@ -31,6 +31,25 @@
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
+		0930750430C980E70089F529 /* Exceptions for "Docs" folder in "GoMvme147" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				"FrameBufferPatches/01-files-mvme68k.patch",
+				"FrameBufferPatches/02-mainbus-emfb.patch",
+				"FrameBufferPatches/03-intiotop147-extend.patch",
+				"FrameBufferPatches/04-majors-ws.patch",
+				FrameBufferPatches/drv61/em68030fb.c,
+				FrameBufferPatches/drv61/em68030kbd.c,
+				FrameBufferPatches/drv61/em68030mouse.c,
+				"FrameBufferPatches/drv61/O2SFB-additions.txt",
+				Install.txt,
+				mktape.py,
+				mvme147_netbsd_install.config,
+				"netbsd11.1-config-fb",
+				"patch kernel emul.txt",
+			);
+			target = 09AEB7C6308A46E400897C69 /* GoMvme147 */;
+		};
 		09AEB814308B368700897C69 /* Exceptions for "GoMvme147" folder in "GoMvme147" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
@@ -51,6 +70,9 @@
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		0930746E30C96A800089F529 /* Docs */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				0930750430C980E70089F529 /* Exceptions for "Docs" folder in "GoMvme147" target */,
+			);
 			path = Docs;
 			sourceTree = "<group>";
 		};

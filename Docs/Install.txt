@@ -1,3 +1,7 @@
+Console session to install a minimal NetBSD system on the emulator :
+set serials at 1200 baud to avoid a panic of the kernel at boot time
+
+===================================================================
 
 Copyright Motorola Inc. 1988, 1989, 1990, 1991, All Rights Reserved
 
@@ -14,14 +18,14 @@ COLD Start
 
 Onboard  RAM start = $00000000,  stop = $01FFFFFF
 
-147-Bug>env;d
+147-Bug>env;d                 <----------------- env;d ENTER
 Update with Auto-Configuration Defaults
 
-Update Non-Volatile RAM [Y/N] = N? Y
+Update Non-Volatile RAM [Y/N] = N? Y    <------- Y ENTER
 
-CPU clock frequency [16,20,25,32] = 66? 33
+CPU clock frequency [16,20,25,32] = 66? 33 <---- 33 ENTER
 
-Reset System [Y/N] = N? Y
+Reset System [Y/N] = N? Y       <--------------- Y ENTER
 
 Copyright Motorola Inc. 1988, 1989, 1990, 1991, All Rights Reserved
 
@@ -36,7 +40,7 @@ COLD Start
 
 Onboard  RAM start = $00000000,  stop = $01FFFFFF
 
-147-Bug>iot;t
+147-Bug>iot;t           <---------------------- iot;t ENTER
 
 Scanning system for available disk/tape controllers........
     Disk Controllers Available
@@ -48,7 +52,7 @@ Scanning system for available disk/tape controllers........
       VME147  $FFFE4000   *   SCSI Addr = 7
 
 
-Align LUNs to SCSI addresses [Y,N] N? y
+Align LUNs to SCSI addresses [Y,N] N? y     <- Y ENTER
 
     Disk Controllers Available
 
@@ -63,9 +67,9 @@ Align LUNs to SCSI addresses [Y,N] N? y
       VME147  $FFFE4000   *   SCSI Addr = 7
 
 
-Save map in NVRAM [Y,N] N? y
+Save map in NVRAM [Y,N] N? y        <------ Y ENTER
 
-147-Bug>bo 5,0
+147-Bug>bo 5,0                      <------ bo 5,0 ENTER
 
 RAM address from VMEbus = $00000000
 
@@ -143,55 +147,55 @@ use "halt" then at the Bug monitor prompt use a command like:
 	1x7-Bug> bo 0,,b:
 
 To view this message again, type:  cat /.welcome
-# disklabel -i -I /dev/rsd0c
+# disklabel -i -I /dev/rsd0c        <-------- disklabel ....
 Enter '?' for help
-partition>P
+partition>P                         <-------- P ENTER
 3 partitions:
 #        size    offset     fstype [fsize bsize cpg/sgs]
  c:    594216         0     unused      0     0        # (Cyl.      0 -   1571)
-partition>a
+partition>a                         <-------- a ENTER
 Filesystem type [unused]: 4.2BSD
 Start offset ('x' to start after partition 'x') [0c, 0s, 0M]: 0c
 Partition size ('$' for all remaining) [0c, 0s, 0M]: 1500c
  a:    567000         0     4.2BSD      0     0     0  # (Cyl.      0 -   1499)
-partition>b
+partition>b                         <-------- b ENTER
 Filesystem type [unused]: swap
 Start offset ('x' to start after partition 'x') [0c, 0s, 0M]: a
 Partition size ('$' for all remaining) [0c, 0s, 0M]: $
  b:     27216    567000       swap                     # (Cyl.   1500 -   1571)
-partition>P
+partition>P                         <-------- P ENTER
 3 partitions:
 #        size    offset     fstype [fsize bsize cpg/sgs]
  a:    567000         0     4.2BSD      0     0     0  # (Cyl.      0 -   1499)
  b:     27216    567000       swap                     # (Cyl.   1500 -   1571)
  c:    594216         0     unused      0     0        # (Cyl.      0 -   1571)
-partition>N
-Label name [fictitious]: NB11.1Inst
-partition>W
-Label disk [n]?y
+partition>N                         <-------- N ENTER
+Label name [fictitious]: NB11.1Inst <-------- .....
+partition>W                         <-------- W ENTER
+Label disk [n]?y                    <-------- Y ENTER
 Label written
-partition>Q
-# mt -f /dev/nrst0 rewind
-# mt -f /dev/nrst0 fsf 3
-# dd if=/dev/nrst0 of=/dev/rsd0b bs=8k
+partition>Q                         <-------- Q ENTER
+# mt -f /dev/nrst0 rewind           <-------- ... ENTER
+# mt -f /dev/nrst0 fsf 3            <-------- ... ENTER
+# dd if=/dev/nrst0 of=/dev/rsd0b bs=8k  <---- ... ENTER
 896+0 records in
 896+0 records out
 7340032 bytes transferred in 6.293 secs (1166380 bytes/sec)
-# mount /dev/sd0b /mnt
-# installboot /mnt/usr/mdec/bootsd /bootxx /dev/rsd0b
-# umount /dev/sd0b
-# halt
+# mount /dev/sd0b /mnt              <-------- ... ENTER
+# installboot /mnt/usr/mdec/bootsd /bootxx /dev/rsd0b   <---- ... ENTER
+# umount /dev/sd0b                  <-------- ... ENTER
+# halt                              <-------- halt ENTER
 halted by root
 [ 649.8187155] syncing disks... done
 [ 649.9607842] unmounting file systems...
 [ 650.0387092] unmounting done
 [ 650.1325655] halted
 
-147-Bug>reset
-Reset Local SCSI Bus [Y,N] N? y
-Automatic reset of known SCSI Buses on RESET [Y,N] = N? 
-Cold/Warm Reset flag [C,W] = C? 
-Execute Soft Reset [Y,N] N? y
+147-Bug>reset                       <-------- reset ENTER
+Reset Local SCSI Bus [Y,N] N? y     <-------- Y ENTER
+Automatic reset of known SCSI Buses on RESET [Y,N] = N? <-- ENTER
+Cold/Warm Reset flag [C,W] = C?     <-------- ENTER
+Execute Soft Reset [Y,N] N? y       <-------- Y ENTER
 
 Copyright Motorola Inc. 1988, 1989, 1990, 1991, All Rights Reserved
 
@@ -206,7 +210,7 @@ COLD Start
 
 Onboard  RAM start = $00000000,  stop = $01FFFFFF
 
-147-Bug>bo 0,,b:
+147-Bug>bo 0,,b:                    <-------- bo 0,,b: ENTER
 
 RAM address from VMEbus = $00000000
 
@@ -285,7 +289,7 @@ use the old install or upgrade shell scripts instead, enter the options
 
 The script-based installers may be removed in a future release.
 
-(I)nstall/Upgrade, (H)alt or (S)hell? I ENTER
+(I)nstall/Upgrade, (H)alt or (S)hell? <--------- I ENTER
 
  NetBSD/mvme68k 11.1
 

@@ -44,7 +44,7 @@
 // ----------------------------------------------------------------------------
 //  Default file names (an environment variable, when set, takes precedence)
 // ----------------------------------------------------------------------------
-#define CONFIG_FILE_DEFAULT     "~/MVME/mvme147_netbsd_install.config"                          // configuration file loaded at start-up
+#define CONFIG_FILE_DEFAULT     "~/MVME/mvme147_netbsd_300.config"                          // configuration file loaded at start-up
 #define CONFIG_FILE_FALLBACK    "./mvme147.config"                                      // used if CONFIG_FILE_DEFAULT cannot be expanded
 #define TRACE_FILE_DEFAULT      "/Users/olivier/MVME/mvme147_trace_hash.txt"            // MVME_TRACE_FILE
 #define TRACE_REF_DEFAULT       "/Users/olivier/MVME/Ref/mvme147_trace_hash_ref1.txt"   // MVME_TRACE_REF (NULL: no comparison)
