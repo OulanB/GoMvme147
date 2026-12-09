@@ -1,0 +1,100 @@
+Somes patches on a mvme68k kernel source code.
+
+To get the Frame buffer use the patches in the other directory.
+
+Patch for SCC : in arch/mvme68k/dev/zs.c, avoid a race condition at boot
+======================================== Original
+#ifdef MVME147
+/*
+ * Our ZS chips all share a common, PCC-vectored interrupt,
+ * so we have to look at all of them on each interrupt.
+ */
+int
+zshard_shared(void *arg)
+{
+	struct zsc_softc *zsc;
+	int unit, rval;
+
+	rval = 0;
+	for (unit = 0; unit < zsc_cd.cd_ndevs; unit++) {
+		zsc = device_lookup_private(&zsc_cd, unit);
+		if (zsc != NULL && zsc_intr_hard(zsc)) {
+			if ((zsc->zsc_cs[0]->cs_softreq) ||
+			    (zsc->zsc_cs[1]->cs_softreq))
+				softint_schedule(zsc->zsc_softintr_cookie);
+			zsc->zsc_evcnt.ev_count++;
+			rval++;
+		}
+	}
+	return rval;
+}
+#endif
+======================================== Patched
+#ifdef MVME147
+/*
+ * Our ZS chips all share a common, PCC-vectored interrupt,
+ * so we have to look at all of them on each interrupt.
+ */
+int
+zshard_shared(void *arg)
+{
+	struct zsc_softc *zsc;
+	int unit, rval;
+
+	rval = 0;
+	for (unit = 0; unit < zsc_cd.cd_ndevs; unit++) {
+		zsc = device_lookup_private(&zsc_cd, unit);
+		if (zsc == NULL ||
+		    zsc->zsc_cs[0] == NULL || zsc->zsc_cs[1] == NULL)
+			continue;
+		if (zsc_intr_hard(zsc)) {			
+			if ((zsc->zsc_cs[0]->cs_softreq) ||
+			    (zsc->zsc_cs[1]->cs_softreq))
+				softint_schedule(zsc->zsc_softintr_cookie);
+			zsc->zsc_evcnt.ev_count++;
+			rval++;
+		}
+	}
+	return rval;
+}
+#endif
+========================================
+
+For allocating pmap boot buffers in VME ram to allow space for Lance buffer in 
+internal ram when emulator configured with more than 1 GB of ram (3 GB works)
+
+in arch/mvme68k/mvme68k/machdep.c
+========================================
+$ diff machdep.c machdep.c.ori 
+235c235
+< 				 atop(phys_seg_list[i].ps_end), 1-i);
+---
+> 				 atop(phys_seg_list[i].ps_end), i);
+========================================
+in arch/mvme68k/include/vmparam.h 
+========================================
+$ diff vmparam.h vmparam.h.ori 
+70c70
+< #define	MAXTSIZ		(512*1024*1024)		/* max text size */
+---
+> #define	MAXTSIZ		(32*1024*1024)		/* max text size */
+73c73
+< #define	DFLDSIZ		(512*1024*1024)		/* initial data size limit */
+---
+> #define	DFLDSIZ		(32*1024*1024)		/* initial data size limit */
+76c76
+< #define	MAXDSIZ		(1536*1024*1024)	/* max data size */
+---
+> #define	MAXDSIZ		(64*1024*1024)		/* max data size */
+116c116
+< #define	VM_PHYSSEG_STRAT	VM_PSTRAT_BIGFIRST
+---
+> #define	VM_PHYSSEG_STRAT	VM_PSTRAT_RANDOM
+========================================
+in arch/mvme68k/include/param.h change 12 by 13 (pages from 4096 to 8192 bytes)
+========================================
+#define	PGSHIFT		13		/* LOG2(NBPG) */
+========================================
+
+
+

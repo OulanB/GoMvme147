@@ -1,0 +1,33 @@
+--- a/sys/arch/mvme68k/conf/files.mvme68k
++++ b/sys/arch/mvme68k/conf/files.mvme68k
+@@ -5,6 +5,7 @@
+ defflag	opt_m060sp.h		M060SP
+ defflag				PANICBUTTON	# panic on ABORT if not DDB
+ 
++# 2026.03 hha0x617: added em68030fb/em68030kbd/em68030mouse for Em68030 emulator
+ # maxpartitions must be first item in files.${ARCH}.newconf
+ maxpartitions 8
+ 
+@@ -17,6 +18,22 @@
+ # Grab the MD VMEbus goop
+ include "dev/vme/files.vme"
+ 
++# Em68030 emulator virtual framebuffer (genfb on mainbus)
++attach genfb at mainbus with genfb_emfb
++file arch/mvme68k/dev/em68030fb.c		genfb_emfb
++
++# Em68030 emulator virtual keyboard (wskbd on mainbus)
++defflag	opt_wskbdmap.h			WSKBD_USONLY
++device emkbd: wskbddev
++attach emkbd at mainbus
++file arch/mvme68k/dev/em68030kbd.c		emkbd
++file dev/pckbport/wskbdmap_mfii.c		emkbd
++
++# Em68030 emulator virtual mouse (wsmouse on mainbus)
++device emmouse: wsmousedev
++attach emmouse at mainbus
++file arch/mvme68k/dev/em68030mouse.c		emmouse
++
+ # Grab the common MVME glue
+ include "dev/mvme/files.mvme"
+ 

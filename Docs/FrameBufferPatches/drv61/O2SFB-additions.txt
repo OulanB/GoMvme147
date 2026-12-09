@@ -1,0 +1,6 @@
+# Lines to add to the O2SFB kernel configuration (sys/arch/mvme68k/conf/O2SFB)
+
+# System V IPC: MIT-SHM for X11 (shared memory between the X server and its clients)
+options 	SYSVMSG		# System V message queues
+options 	SYSVSEM		# System V semaphores
+options 	SYSVSHM		# System V shared memory

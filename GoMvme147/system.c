@@ -1,0 +1,983 @@
+//
+//  system.c
+//  Mvme147
+//
+//  Created by Olivier De Smet on 12/01/2017. & Claude
+//
+
+#include "system.h"
+#include <strings.h>      // strcasecmp
+
+#include <stdlib.h>
+#include <stdio.h>
+#include <string.h>
+#include <fcntl.h>
+
+#include <termios.h>
+#include <unistd.h>
+
+#include "bus.h"
+#include "net.h"
+
+SYSTEM System;
+
+FILE *debugFd;
+
+void freqChange(void) {
+    Pcc_Freq_Change(System.freq);
+    System.maxDuration = (System.freq/1000)*(30);   // max cycles per slot
+    System.freq_eff = (uint64_t)System.Io.Pcc.cycles160k * 160000u;
+}
+
+//
+// Peripheral time base: number of CPU cycles per 6.25 us PCC tick.
+// The LANCE derives from it directly (cycles160k), the serial ports via freq_eff.
+// Called from the emulation thread only (or before it starts).
+//
+void System_SetTimeBase(int cycles160k) {
+    if (cycles160k < 1) cycles160k = 1;
+    System.Io.Pcc.cycles160k = cycles160k;          // tcycles kept: no tick lost
+    System.freq_eff = (uint64_t)cycles160k * 160000u;
+}
+
+static DWORD ramAlloc = 0;                          // size of the allocated RAM (System.ram)
+
+void initSystem(DWORD ramIN, DWORD ramVMEL) {
+    fprintf(stderr, "System want %08X %08X\n", ramIN, ramVMEL);
+    
+    System.CpuId = 3;   // 68030
+    Cpu30_InitOps();
+        
+    if (ramIN > 0x02000000) ramIN = 0x02000000;
+    System.size_ramIN = ramIN;  // max internal ram
+    
+    if (ramVMEL > 0xFF800000 - System.size_ramIN) ramVMEL = 0xFF800000 - System.size_ramIN;
+
+    System.size_ramVMEL = ramVMEL;
+
+    System.ramMax = System.size_ramIN+System.size_ramVMEL;
+
+    Fb_Layout();                                    // framebuffer: fbBase..fbEnd after the RAM
+
+    if (System.ram && (System.fbEnd != ramAlloc)) {     // new size (UI): new RAM
+        free(System.ram);
+        System.ram = NULL;
+    }
+    if (System.ram == NULL) {                       // RESET without size change: RAM kept
+        System.ram = (System.fbEnd) ? (BYTE *)malloc(System.fbEnd) : NULL;      // RAM + framebuffer
+        if (System.ram && System.fbSize)
+            memset(System.ram + System.fbBase, 0, System.fbSize);              // black screen
+    }
+    ramAlloc = System.ram ? System.fbEnd : 0;
+    
+    fprintf(stderr, "got ram upto %08X\n", System.ramMax);
+    
+    freqChange();
+}
+
+
+DWORD getCpuReg(BYTE reg) {
+    Cpu30_UpdateSSP();
+    switch (reg) {
+        case 0:         // D0
+        case 1:
+        case 2:
+        case 3:
+        case 4:
+        case 5:
+        case 6:
+        case 7:
+        case 8:
+        case 9:
+        case 10:
+        case 11:
+        case 12:
+        case 13:
+        case 14:
+        case 15:        // A7
+        case 16:        // USP
+        case 17:        // SSP
+            return System.Cpu.R[reg].l;
+        case 20:
+            return System.Cpu.PC;
+        case 21:
+            return (DWORD)(System.Cpu.SR.sr);
+        default:
+            return 0xFFFFFFFF;
+    }
+}
+
+//
+// Step 1: peripherals are only serviced when they have something to do.
+// Inline tests, same behaviour as calling them after every instruction:
+//   - PCC    : Pcc_DoTimers() only when a 6.25 us tick is reached
+//   - LANCE  : Lance_DoTimers() only at the nearest deadline (budget)
+//   - serial : unchanged (every 1000 cycles, one channel per call)
+//   - SCSI   : Scsi_DoTimer() only if a timer can be armed (active)
+//
+//
+// TRACE_HASH (CPU non-regression tests): 64-bit FNV-1a hash of the state after
+// every pass through Cpu30_DoOp (PC, SR, D0-A7, cycles), written every 2^SHIFT
+// passes, together with a hash of the FPU and MMU registers at these points.
+// Two deterministic runs (TRACE_MODE in build_options.h: TRACE_HASH, RTC_FIXED,
+// NET_OFF, turbo forced off; plus no input) give the same file.
+//
+// Only TRACE_HASH is a compile-time option (build_options.h); the rest is set through
+// environment variables, read on the first call:
+//   MVME_TRACE_FILE   output file (default TRACE_FILE_DEFAULT, build_options.h)
+//   MVME_TRACE_SHIFT  one check line every 2^SHIFT passes (default TRACE_SHIFT_DEFAULT)
+//   MVME_TRACE_REF    reference file (default TRACE_REF_DEFAULT): every written line is compared with it;
+//                     on the first difference, message on stderr and the line
+//                     "TRACE_HASH: STOP" (breakpoint), then no more comparison
+//   MVME_TRACE_FROM   detail window [FROM, TO[ (pass numbers): one line
+//   MVME_TRACE_TO     per instruction (registers + disassembly)
+// The reference and the compared run must use the same SHIFT/FROM/TO,
+// and FILE must never name the REF file.
+//
+#ifdef TRACE_HASH
+static bool        th_ready = false;
+static uint64_t    th_shift = TRACE_SHIFT_DEFAULT, th_from = 0, th_to = 0, th_mask;
+static const char *th_file = TRACE_FILE_DEFAULT;          // build_options.h
+static const char *th_refname = TRACE_REF_DEFAULT;
+
+static FILE    *th_fd = NULL;
+static FILE    *th_ref = NULL;
+static bool     th_ref_on = false;          // comparison active
+static uint64_t th_line = 0;
+static uint64_t th_n = 0;                   // passes through Cpu30_DoOp since start
+static uint64_t th_h = 0xcbf29ce484222325ULL;
+
+static void th_config(void) {
+    const char *v;
+    if ((v = getenv("MVME_TRACE_SHIFT")) && *v) th_shift = strtoull(v, NULL, 0);
+    if ((v = getenv("MVME_TRACE_FROM"))  && *v) th_from  = strtoull(v, NULL, 0);
+    if ((v = getenv("MVME_TRACE_TO"))    && *v) th_to    = strtoull(v, NULL, 0);
+    if ((v = getenv("MVME_TRACE_FILE"))  && *v) th_file  = v;
+    if ((v = getenv("MVME_TRACE_REF"))   && *v) th_refname = v;
+    if (th_shift > 62) th_shift = 62;
+    th_mask = (1ULL << th_shift) - 1;
+    fprintf(stderr, "TRACE_HASH shift=%llu from=%llu to=%llu file=%s ref=%s\n",
+            (unsigned long long)th_shift, (unsigned long long)th_from, (unsigned long long)th_to,
+            th_file, th_refname ? th_refname : "-");
+    static char th_alt[1024];
+    if (th_refname && strcmp(th_refname, th_file) == 0) {   // never overwrite the reference
+        snprintf(th_alt, sizeof(th_alt), "%s.cur", th_file);
+        th_file = th_alt;
+        fprintf(stderr, "TRACE_HASH: FILE == REF, trace écrite dans %s\n", th_file);
+    }
+    char xpath[1024];
+    th_fd = fopen(expandPathOr(th_file, xpath), "w");
+    if (th_fd == NULL) {
+        fprintf(stderr, "TRACE_HASH: %s impossible à créer, sortie sur stderr\n", th_file);
+        th_fd = stderr;
+    }
+    if (th_refname) {
+        th_ref = fopen(expandPathOr(th_refname, xpath), "r");
+        if (th_ref == NULL)
+            fprintf(stderr, "TRACE_HASH: référence %s introuvable, pas de comparaison\n", th_refname);
+        th_ref_on = (th_ref != NULL);
+    }
+    th_ready = true;
+}
+
+static inline void th_mix(uint64_t v) {
+    th_h ^= v;
+    th_h *= 0x100000001b3ULL;
+}
+
+static void th_emit(const char *line) {
+    fputs(line, th_fd);
+    fflush(th_fd);
+    if (!th_ref_on) return;
+    char ref[512];
+    th_line++;
+    if (fgets(ref, sizeof(ref), th_ref) == NULL) {
+        fprintf(stderr, "TRACE_HASH: fin de la référence à la ligne %llu, aucune divergence\n",
+                (unsigned long long)th_line);
+        th_ref_on = false;
+        return;
+    }
+    if (strcmp(ref, line) != 0) {
+        fprintf(stderr, "TRACE_HASH: divergence ligne %llu\n  ref : %s  cour: %s",
+                (unsigned long long)th_line, ref, line);
+        fprintf(stderr, "TRACE_HASH: STOP\n");            // <- breakpoint here
+        th_ref_on = false;
+    }
+}
+
+void trace_hash_step(void) {
+    if (!th_ready) th_config();
+    const MC680x0 *c = &System.Cpu;
+    char line[512];
+    th_mix(c->PC);
+    th_mix(c->SR.sr);
+    for (int i = 0; i < 16; i++)
+        th_mix(c->R[i].l);
+    th_mix(System.cycles);
+    ++th_n;
+    if ((th_n >= th_from) && (th_n < th_to)) {
+        char dis[256];
+        Cpu30_Disassemble(c->savedPC, c->fc, dis, true);       // instruction just executed
+        snprintf(line, sizeof(line),
+                 "d n=%llu cyc=%llu st=%d pc=%08X sr=%04X "
+                 "D=%08X %08X %08X %08X %08X %08X %08X %08X "
+                 "A=%08X %08X %08X %08X %08X %08X %08X %08X | %08X %s\n",
+                 (unsigned long long)th_n, (unsigned long long)System.cycles, (int)c->state,
+                 c->PC, c->SR.sr,
+                 c->R[0].l, c->R[1].l, c->R[2].l, c->R[3].l, c->R[4].l, c->R[5].l, c->R[6].l, c->R[7].l,
+                 c->R[8].l, c->R[9].l, c->R[10].l, c->R[11].l, c->R[12].l, c->R[13].l, c->R[14].l, c->R[15].l,
+                 c->savedPC, dis);
+        th_emit(line);
+    }
+    if ((th_n & th_mask) == 0) {
+        uint64_t hx = 0xcbf29ce484222325ULL;            // FPU, MMU, stacks: only at check points
+        for (int i = 0; i < 8; i++) {
+            hx = (hx ^ System.Fpu.X[i].m) * 0x100000001b3ULL;
+            hx = (hx ^ System.Fpu.X[i].se) * 0x100000001b3ULL;
+        }
+        hx = (hx ^ System.Fpu.FPCR.l) * 0x100000001b3ULL;
+        hx = (hx ^ System.Fpu.FPSR.l) * 0x100000001b3ULL;
+        hx = (hx ^ c->TC.l) * 0x100000001b3ULL;
+        hx = (hx ^ c->CRP.qw) * 0x100000001b3ULL;
+        hx = (hx ^ c->SRP.qw) * 0x100000001b3ULL;
+        for (int i = 16; i < 19; i++)
+            hx = (hx ^ c->R[i].l) * 0x100000001b3ULL;
+        snprintf(line, sizeof(line), "n=%llu cyc=%llu pc=%08X sr=%04X h=%016llX x=%016llX\n",
+                 (unsigned long long)th_n, (unsigned long long)System.cycles,
+                 c->PC, c->SR.sr, (unsigned long long)th_h, (unsigned long long)hx);
+        th_emit(line);
+    }
+}
+#endif
+/*
+void Cpu30_RunFor(int64_t cycles) {
+    IO      *io  = &System.Io;
+    PCC     *pcc = &io->Pcc;
+    AM7990  *ln  = &io->Lance;
+    SCSI    *sc  = &io->Scsi;
+    uint64_t n   = 0;
+
+    uint64_t st  = 0;
+
+    while (cycles >= 0) {
+        int dcycles = Cpu30_DoOp();
+        n++;
+#ifdef TRACE_HASH
+        trace_hash_step();
+#endif
+        if (System.Cpu.state == STOP)
+            st += dcycles;                      // processor stopped: waiting for an interrupt
+        cycles -= dcycles;
+
+        pcc->tcycles += dcycles;
+        if (pcc->tcycles >= pcc->cycles160k) {
+            Pcc_DoTimers(0);                    // cycles already added to tcycles
+        }
+
+        ln->acc += dcycles;
+        if (ln->acc >= ln->budget) {
+            Lance_DoTimers();
+        }
+
+        io->Serials_cycles -= dcycles;
+        if (io->Serials_cycles < 0) {
+            Serials_Do();
+            io->Serials_cycles += 1000;
+        }
+
+        if (sc->active) {
+            Scsi_DoTimer();
+        }
+    }
+    System.instructions += n;
+    System.stop_cycles += st;
+}
+*/
+//################
+//#
+//#    Emulation thread
+//#
+//################
+//
+// Slices of 1 ms nominal (N = System.freq / 1000 cycles).
+//
+// Normal mode: wait until the deadline of each slice (SDL_DelayNS, wake-up drift
+//   is compensated by the deadline); more than 30 ms late: resynchronise without
+//   catching up. Fixed time base: cycles160k = freq / 160000, as before the
+//   thread (deterministic).
+//
+// Turbo mode: no wait while the processor is working. If more than half of the
+//   slice was spent in STOP, pace as in normal mode (1 ms deadlines with catch-up),
+//   unless a SCSI command is in progress (waiting for the emulated disk, not idle):
+//   never slower than System.freq, and no idle spinning of the host. The time base
+//   is locked to real time: the PCC ticks actually produced are counted, and
+//   cycles160k for the next slice is chosen to produce the elapsed real time plus
+//   half of the accumulated error. NetBSD time thus stays real time, without long
+//   term drift, whatever the speed (STOP counts 1200 cycles per pass: a simple
+//   frequency measurement does not work).
+//
+#define EMU_SLICE_NS     1000000ULL         // 1 ms
+#define EMU_MAX_LATE_NS 30000000ULL         // 30 ms
+#define EMU_MEASURE_NS 1000000000ULL        // display: 1 s
+#define EMU_TICK_NS          6250ULL        // tick PCC 160 kHz
+#define EMU_MAX_ERR_TICKS  160000LL         // error > 1 s: resynchronise instead of catching up
+
+static SDL_Thread   *emu_thread = NULL;
+static SDL_Mutex    *emu_lock = NULL;
+static SDL_Condition *emu_cond = NULL;
+static SDL_AtomicInt emu_pause_req;
+static volatile bool emu_quit = false;
+static bool         emu_paused = false;     // protected by emu_lock
+static int          emu_pause_depth = 0;    // main thread only
+
+static int SDLCALL emu_main(void *arg) {
+    (void)arg;
+    SDL_SetCurrentThreadPriority(SDL_THREAD_PRIORITY_HIGH);    // fewer wake-up delays
+    PCC     *pcc = &System.Io.Pcc;
+    uint64_t now = SDL_GetTicksNS();
+    uint64_t next = now;
+    bool     turbo = false;
+    // turbo time base control
+    uint64_t t_ref = now, t_prev = now;     // real time origin, start of the slice
+    int64_t  ticks_done = 0;                // PCC ticks produced since t_ref
+    // display
+    uint64_t m_t = now, m_c = System.cycles, m_s = System.stop_cycles, m_i = System.instructions;
+
+    while (!emu_quit) {
+        if (SDL_GetAtomicInt(&emu_pause_req)) {
+            SDL_LockMutex(emu_lock);
+            emu_paused = true;
+            SDL_BroadcastCondition(emu_cond);
+            while (SDL_GetAtomicInt(&emu_pause_req) && !emu_quit)
+                SDL_WaitCondition(emu_cond, emu_lock);
+            emu_paused = false;
+            SDL_UnlockMutex(emu_lock);
+            // resume: no catch-up
+            now = next = t_ref = t_prev = m_t = SDL_GetTicksNS();
+            ticks_done = 0;
+            m_c = System.cycles; m_s = System.stop_cycles; m_i = System.instructions;
+            continue;
+        }
+
+        // effective turbo: off while the processor runs 147Bug, which measures the frequency
+        // and watches the MK48T02 clock by counting loops: its ROM (FF800000-FF83FFFF), and
+        // the code it copies into low RAM (the frequency measurement runs on its stack, around
+        // $3B00): supervisor PC below $8000, where the NetBSD kernel never executes
+        // (tested once per 1 ms slice: no cost in the instruction loop)
+        DWORD pc = System.Cpu.PC;
+        bool in_bug = ((pc >= 0xFF800000) && (pc < 0xFF840000)) ||
+                      ((pc < 0x8000) && (System.Cpu.SR.sr & 0x2000));
+        bool want = System.turbo && !in_bug;
+#ifdef TRACE_MODE
+        want = false;                       // deterministic run: fixed nominal time base
+#endif
+        if (want != turbo) {                // mode change
+            turbo = want;
+            now = next = t_ref = t_prev = SDL_GetTicksNS();
+            ticks_done = 0;
+            if (!turbo)
+                System_SetTimeBase((int)(System.freq / 160000));    // fixed nominal time base
+        }
+
+        // debugger: stopped -> sleep without emulating (as in System_Pause: no catch-up on
+        // resume, emulated time only stops), tracing or breakpoints -> debug loop
+        int dmode = Dbg_SliceMode();
+        if (dmode == DBG_SLICE_HALT) {
+            Dbg_Park(true);
+            SDL_DelayNS(2000000);
+            now = next = t_ref = t_prev = m_t = SDL_GetTicksNS();
+            ticks_done = 0;
+            m_c = System.cycles; m_s = System.stop_cycles; m_i = System.instructions;
+            System.mhz_x10 = 0;                 // title: nothing runs
+            System.mips_x100 = 0;
+            System.load_pct = 0;
+            continue;
+        }
+        Dbg_Park(false);
+
+        int64_t  slice = (int64_t)(System.freq / 1000);
+        int      c160k = pcc->cycles160k;
+        int64_t  tc0   = pcc->tcycles;
+        uint64_t c0    = System.cycles;
+        uint64_t s0    = System.stop_cycles;
+        bool     io0   = System.Io.Scsi.active;     // SCSI command in progress at the start of the slice
+
+        if (dmode == DBG_SLICE_DEBUG)
+            Cpu30_RunForDebug(slice);
+        else
+            Cpu30_RunFor(slice);
+
+        if (System.sysreset_req) {          // SYSRESET (VMEchip SRESET) during the slice
+            System.sysreset_req = false;
+            fprintf(stderr, "SYSRESET: board reset\n");
+            Io_Reset();                     // PCC, VMEchip, SCC (as the RESET switch)
+            System_Reset();                 // CPU (vectors from the ROM), LANCE, SCSI
+        }
+
+        uint64_t dc = System.cycles - c0;
+        uint64_t ds = System.stop_cycles - s0;
+        now = SDL_GetTicksNS();
+
+        if (!turbo) {
+            next += EMU_SLICE_NS;
+            if (next > now) {
+                SDL_DelayNS(next - now);
+                now = SDL_GetTicksNS();
+            } else if (now - next > EMU_MAX_LATE_NS) {
+                next = now;                         // too late: resynchronise
+            }
+        } else {
+            // ticks actually produced during the slice (c160k constant during Cpu30_RunFor)
+            ticks_done += (tc0 + (int64_t)dc - pcc->tcycles) / c160k;
+
+            // STOP during a SCSI command: the processor waits for the emulated disk, which
+            // advances with the STOP passes (Scsi_DoTimer, 8 cycles per pass). This is not
+            // idle time: no nominal pacing, otherwise I/O phases (make depend) run at nominal
+            // real-time speed and turbo gives them nothing.
+            bool io_wait = io0 || System.Io.Scsi.active;
+            if ((ds * 2 > dc) && !io_wait) {
+                // mostly in STOP: at least the nominal speed, as in normal mode.
+                // Sleep until the deadline; if the wake-up is late (macOS coalesces
+                // timers, App Nap), the next slices run back to back without waiting
+                // until caught up: never less than System.freq.
+                next += EMU_SLICE_NS;
+                if (next > now) {
+                    SDL_DelayNS(next - now);
+                    now = SDL_GetTicksNS();
+                } else if (now - next > EMU_MAX_LATE_NS) {
+                    next = now;
+                }
+            } else {
+                next = now;                         // busy: faster than nominal, no credit
+            }
+
+            int64_t ticks_real = (int64_t)((now - t_ref) / EMU_TICK_NS);
+            int64_t err = ticks_real - ticks_done;  // > 0: NetBSD behind real time
+            if (err > EMU_MAX_ERR_TICKS || err < -EMU_MAX_ERR_TICKS) {
+                t_ref = now;                        // large discontinuity: resynchronise
+                ticks_done = 0;
+                err = 0;
+            }
+            // ticks to produce in the next slice: duration of this one + half of the error
+            int64_t dt_ticks = (int64_t)((now - t_prev) / EMU_TICK_NS);
+            int64_t want = dt_ticks + err / 2;
+            if (want < 1) want = 1;
+            int64_t nc = slice / want;
+            if (nc < 1) nc = 1;
+            if (nc > 0x7FFFFFFF) nc = 0x7FFFFFFF;
+            System_SetTimeBase((int)nc);
+        }
+        t_prev = now;
+
+        // display: MHz outside STOP, MIPS and load, per real second
+        if (now - m_t >= EMU_MEASURE_NS) {
+            double dt = (double)(now - m_t);
+            double total = (double)(System.cycles - m_c);
+            double busy = total - (double)(System.stop_cycles - m_s);
+            System.mhz_x10   = (DWORD)(busy * 1e9 / dt / 1e5);
+            System.load_pct  = (total > 0) ? (DWORD)(busy * 100.0 / total + 0.5) : 0;
+            System.mips_x100 = (DWORD)((double)(System.instructions - m_i) * 1e9 / dt / 1e4);
+            m_t = now;
+            m_c = System.cycles; m_s = System.stop_cycles; m_i = System.instructions;
+        }
+    }
+    return 0;
+}
+
+void System_StartEmu(void) {
+    if (emu_thread) return;
+    emu_lock = SDL_CreateMutex();
+    emu_cond = SDL_CreateCondition();
+    SDL_SetAtomicInt(&emu_pause_req, 0);
+    emu_quit = false;
+    emu_paused = false;
+    emu_pause_depth = 0;
+    emu_thread = SDL_CreateThread(emu_main, "mvme147-cpu", NULL);
+    if (!emu_thread)
+        fprintf(stderr, "Emulation thread: %s\n", SDL_GetError());
+}
+
+void System_StopEmu(void) {
+    if (!emu_thread) return;
+    SDL_LockMutex(emu_lock);
+    emu_quit = true;
+    SDL_BroadcastCondition(emu_cond);
+    SDL_UnlockMutex(emu_lock);
+    SDL_WaitThread(emu_thread, NULL);
+    emu_thread = NULL;
+    SDL_DestroyCondition(emu_cond);
+    SDL_DestroyMutex(emu_lock);
+    emu_cond = NULL;
+    emu_lock = NULL;
+}
+
+// To be called from the main thread around any action that changes the
+// emulation state (config, disks, reset, debugger). Can be nested.
+void System_Pause(void) {
+    if (!emu_thread) return;
+    if (emu_pause_depth++ > 0) return;
+    SDL_LockMutex(emu_lock);
+    SDL_SetAtomicInt(&emu_pause_req, 1);
+    while (!emu_paused)
+        SDL_WaitCondition(emu_cond, emu_lock);
+    SDL_UnlockMutex(emu_lock);
+}
+
+void System_Resume(void) {
+    if (!emu_thread || emu_pause_depth == 0) return;
+    if (--emu_pause_depth > 0) return;
+    SDL_LockMutex(emu_lock);
+    SDL_SetAtomicInt(&emu_pause_req, 0);
+    SDL_BroadcastCondition(emu_cond);
+    SDL_UnlockMutex(emu_lock);
+}
+
+// "~" or "~/..." -> $HOME/... (expand: 1024 bytes). Any other path is copied unchanged
+// (spaces, $ and wildcards included: wordexp, used before, split or expanded them).
+// false if the path starts with "~" and HOME is unknown, or if the result is too long.
+bool expandPath(const char *path, char *expand) {
+    if ((path[0] == '~') && ((path[1] == '/') || (path[1] == 0))) {
+        const char *home = getenv("HOME");
+        if ((home == NULL) || (home[0] == 0))
+            return false;
+        return snprintf(expand, 1024, "%s%s", home, path + 1) < 1024;
+    }
+    return snprintf(expand, 1024, "%s", path) < 1024;
+}
+
+// same, path left unchanged when it cannot be expanded (for fopen / open)
+const char *expandPathOr(const char *path, char *expand) {
+    if (!expandPath(path, expand))
+        snprintf(expand, 1024, "%s", path);
+    return expand;
+}
+
+bool initSystemConfig(void) {
+    System.size_ramIN = 0x01000000;         // 16 MB
+    System.size_ramVMEL = 0x00000000;       // 0 MB
+    System.syncTime = false;
+
+    System.freq = 33000000;
+    System.serial_baud = 19200;
+    System.puTest = true;
+    System.is68881 = true;
+    Net_ConfigDefaults();                   // NET_SLIRP_DHCP, NET_SLIRP_HOSTNAME, NET_HOSTFWD_xxx of net.h
+#ifdef MC68882
+    System.is68882 = true;      // compile-time default, otherwise the FPU line of the config file
+#else
+    System.is68882 = false;
+#endif
+    if (System.configName == NULL) {
+        System.configName = malloc(1024);
+        if (!expandPath(CONFIG_FILE_DEFAULT, System.configName)) {
+            sprintf(System.configName, "%s", CONFIG_FILE_FALLBACK);
+        }
+    }
+    if (System.homePath == NULL) {
+        System.homePath = malloc(1024);
+        sprintf(System.homePath, "%s", getenv("HOME"));
+    }
+    return true;
+}
+
+static char configBuf[1024];
+static size_t configIdx = 0;
+static size_t configHigh = 0;
+
+static bool nextByte(FILE *fd, BYTE *chr) {
+    if (configIdx == configHigh) {  // should read file ...
+        configHigh = fread(configBuf, 1, 1024, fd);
+        configIdx = 0;
+        if (configHigh == 0) return false;  // end of data
+    }
+    if (configIdx < configHigh) {
+        *chr = configBuf[configIdx++];
+        return true;
+    } else {
+        return false;
+    }
+}
+
+static bool readLine(FILE *fd, char *word, char *param) {
+    word[0] = 0x00;
+    int w_idx = 0;
+    param[0] = 0x00;
+    int p_idx = 0;
+    bool comment = false;
+    bool inword = true;
+    bool inparam = false;
+    bool finish  = false;
+    BYTE byte;
+    bool res = false;
+    bool isspace = false;
+    do {
+        if (!nextByte(fd, &byte)) {
+            if ((w_idx == 0) && (p_idx == 0)) { // nothing for the next line ...
+                res = false;
+                finish = true;
+                break;
+            } else {
+                res = true;                    // some stuff read ...
+                finish = true;
+                break;
+            }
+        }
+        if (byte == 9) byte = 32;
+        if (byte == 13) byte = 10;
+        if (byte != 32) isspace = false;
+        switch (byte) {
+            case 10:
+            case 13:    // end of line ?
+                if ((p_idx == 0) && (w_idx == 0)) { // start of line, continue for next line
+                    comment = false;
+                } else {
+                    if (!comment) {
+                        finish = true;
+                        res = true;
+                    }
+                }
+                break;
+            case ' ':
+                if (!isspace) {
+                    if (!comment) {
+                        if (inword) {   // word finished
+                            inword = false;
+                            inparam = true;
+                        } else {
+                            if (inparam) {  // param finished
+                                inparam = false;
+                            }
+                        }
+                    }
+                    isspace = true;
+                }
+                break;
+            case '#':   // skip comment
+                if ((p_idx == 0) && (w_idx == 0) && inword)
+                    comment = true;
+                break;
+            default:
+                if (!comment) {
+                    if (inword) {
+                        word[w_idx++] = byte;
+                    }
+                    if (inparam) {
+                        param[p_idx++] = byte;
+                    }
+                } else {    // search end of line
+                    
+                }
+                break;
+        }
+    } while (!finish);
+    word[w_idx++] = 0x00;
+    param[p_idx++] = 0x00;
+    return res;
+}
+
+// TRACE_MODE: frozen configuration (build_options.h), applied after every configuration
+// load (start-up, UI Load Config) and by the UI, whatever the config file says
+void System_TraceConfig(void) {
+#ifdef TRACE_MODE
+    System.freq = TRACE_CPUFREQ * 1000000;         // System.freq is in Hz
+    System.turbo = false;
+#ifdef TRACE_ROM_BANK1
+    snprintf(System.romFile[0], sizeof(System.romFile[0]), "%s", TRACE_ROM_BANK1);
+#endif
+#ifdef TRACE_ROM_BANK2
+    snprintf(System.romFile[1], sizeof(System.romFile[1]), "%s", TRACE_ROM_BANK2);
+#endif
+    System.rtcBase = 0;                             // year base 1968, as for the reference
+    System.fbWidth = 0;                             // no framebuffer
+    for (int i = 0; i < 7; i++)
+        System.scsiMmap[i] = false;                 // disks in RAM: the images are never written
+    System.size_ramIN = (DWORD)TRACE_RAM_KB * 1024u;
+    System.size_ramVMEL = (DWORD)TRACE_RAML_KB * 1024u;
+#ifdef TRACE_SERIAL_BAUD
+    System.serial_baud = TRACE_SERIAL_BAUD;
+#endif
+    TERMINAL *t[4] = { &System.TermA, &System.TermB, &System.TermC, &System.TermD };
+    for (int i = 0; i < 4; i++) {                   // SDL only, no pty
+        t[i]->isSDL = true;
+        t[i]->isPseudo = false;
+        t[i]->ptty[0] = 0;
+    }
+    fprintf(stderr, "TRACE_MODE: %d MHz, RAM %u KB, VME RAM %u KB, turbo off, serials on SDL\n",
+            TRACE_CPUFREQ, (unsigned)TRACE_RAM_KB, (unsigned)TRACE_RAML_KB);
+#endif
+}
+
+bool loadSystemConfig(char *name) {
+    char xname[1024];
+    FILE *fd = fopen(expandPathOr(name, xname), "rt");
+    if (fd) {
+        System.romFile[0][0] = 0;                   // no ROM_BANKx line: empty bank
+        System.romFile[1][0] = 0;
+        System.dumpConsole[0] = 0;                  // no DUMP_CONSOLE line: no dump
+        System.fbWidth = 0;                         // no FRAMEBUFFER line: none
+        for (int i = 0; i < 7; i++)
+            System.scsiMmap[i] = false;             // no SCSIMODE line: RAM copies
+        Net_ConfigDefaults();                       // no NET_xxx line: net.h defaults
+        static char lunPath[7][1024];               // LUNn lines: images loaded after the whole file is read
+        bool lunSeen[7] = { false };                // (SCSIMODE may come after them)
+        char word[1024];
+        char param[1024];
+        while (readLine(fd, word, param)) {
+            if (word[0] && param[0]) {
+                if (strcmp("RAM", word) == 0) {
+                    System.size_ramIN = (DWORD)strtoul(param, NULL, 10) * 1024u;
+                } else if (strcmp("RAML", word) == 0) {
+                    System.size_ramVMEL = (DWORD)strtoul(param, NULL, 10) * 1024u;
+                } else if (strcmp("CPUFREQ", word) == 0) {
+                    System.freq = atoi(param);
+                } else if (strcmp("CTRLH", word) == 0) {
+                    System.ctrlH_del = atoi(param) ? true : false;
+                } else if (strcmp("SERIAL_BAUD", word) == 0) {
+                    System.serial_baud = (DWORD)atoi(param);
+                } else if (strcmp("TURBO", word) == 0) {
+                    System.turbo = atoi(param) ? true : false;
+                } else if (strcmp("PUTEST", word) == 0) {
+                    System.puTest = atoi(param) ? true : false;
+                } else if (strcmp("SYMBOLS", word) == 0) {
+                    snprintf(System.symFile, sizeof(System.symFile), "%s", param);
+                } else if (strcmp("DUMP_CONSOLE", word) == 0) {  // console output copied to a file
+                    snprintf(System.dumpConsole, sizeof(System.dumpConsole), "%s", param);
+                } else if (strcmp("FRAMEBUFFER", word) == 0) {  // none or WxHxD
+                    Fb_ParseConfig(param);
+                } else if (strcmp("RTC_BASE", word) == 0) {    // MK48T02 year base: 1968 (NetBSD) or 1900 (OS-9)
+                    int b = atoi(param);
+                    System.rtcBase = (b == 1900) ? 1900 : 0;
+                } else if (Net_ConfigLine(word, param)) {     // NET_SLIRP_DHCP, NET_SLIRP_HOSTNAME, NET_HOSTFWD_TCP/_UDP
+                } else if ((strcmp("ROM_BANK1", word) == 0) || (strcmp("ROM_BANK2", word) == 0)) {
+                    int b = word[8] - '1';                     // ROM image file (at most 2 MB)
+                    snprintf(System.romFile[b], sizeof(System.romFile[b]), "%s", param);
+                } else if (strcmp("FPU", word) == 0) {
+                    int m = atoi(param);
+                    if ((m == 68881) || (m == 68882))
+                        System.is68882 = (m == 68882);
+                    else
+                        fprintf(stderr, "FPU %s : 68881 ou 68882 attendu\n", param);
+                } else if (strcmp("CLOCK", word) == 0) {
+                    System.syncTime = atoi(param) ? true : false;
+                } else if (strcmp("SCSIBUS", word) == 0) {
+                    if (System.cfgRuntime) {            // bus already built: types applied at the next start
+                        for (int i = 0; i < 7; i++) {
+                            System.Io.ScsiLun[i] = param[i] - '0';
+                            System.scsiNextPath[i][0] = 0;
+                        }
+                    } else {
+                        Scsi_SetDevices(param);         // scsi_connect done
+                    }
+                } else if (strcmp("SCSIMODE", word) == 0) {    // 0 RAM copy, 1 mmap, one digit per lun 0-6
+                    for (int i = 0; i < 7 && param[i]; i++)
+                        System.scsiMmap[i] = (param[i] == '1');
+                } else if (strcmp("SERIAL_A", word) == 0) {
+                    fprintf(stderr, "Seen SERIAL_A %s\n", param);
+                    System.TermA.isPseudo = (param[0] == '1') ? true : false;
+                    System.TermA.isSDL = (param[1] == '1') ? true : false;
+                    if (strlen(param) > 2) {
+                        strcpy(System.TermA.ptty, &param[2]);
+                    } else {
+                        System.TermA.ptty[0] = 0x00;
+                    }
+                    fprintf(stderr, " used as %d %d %s\n", System.TermA.isPseudo ? 1 : 0, System.TermA.isSDL ? 1 : 0, System.TermA.ptty);
+                } else if (strcmp("SERIAL_B", word) == 0) {
+                    System.TermB.isPseudo = (param[0] == '1') ? true : false;
+                    System.TermB.isSDL = (param[1] == '1') ? true : false;
+                    if (strlen(param) > 2) {
+                        strcpy(System.TermB.ptty, &param[2]);
+                    } else {
+                        System.TermB.ptty[0] = 0x00;
+                    }
+                } else if (strcmp("SERIAL_C", word) == 0) {
+                    System.TermC.isPseudo = (param[0] == '1') ? true : false;
+                    System.TermC.isSDL = (param[1] == '1') ? true : false;
+                    if (strlen(param) > 2) {
+                        strcpy(System.TermC.ptty, &param[2]);
+                    } else {
+                        System.TermC.ptty[0] = 0x00;
+                    }
+                } else if (strcmp("SERIAL_D", word) == 0) {
+                    System.TermD.isPseudo = (param[0] == '1') ? true : false;
+                    System.TermD.isSDL = (param[1] == '1') ? true : false;
+                    if (strlen(param) > 2) {
+                        strcpy(System.TermD.ptty, &param[2]);
+                    } else {
+                        System.TermD.ptty[0] = 0x00;
+                    }
+                } else if ((strncmp("LUN", word, 3) == 0) && (word[3] >= '0') && (word[3] <= '6') && (word[4] == 0)) {
+                    int lun = word[3] - '0';
+                    snprintf(lunPath[lun], sizeof(lunPath[lun]), "%s", param);
+                    lunSeen[lun] = true;
+                } else if (strncmp("BRAM", word, 4) == 0) {
+                    int k = word[4] - '0';
+                    if (k > 9) k -= 7;
+                    k <<= 8;
+                    int j = 0;
+                    for (int i=0; i < 256; i++) {
+                        BYTE a = param[j++] - '0';
+                        if (a > 9) a -= 7;
+                        BYTE b = param[j++] - '0';
+                        if (b > 9) b -= 7;
+                        if (k < 4088)
+                            System.Io.bram[k++] = (a<<4) | b;
+                    }
+                } else {
+                    fprintf(stderr, "unknown config param %s : %s\n", word, param);
+                }
+            }
+        }
+        System_TraceConfig();                       // TRACE_MODE only (before the clock: year base; SCSIMODE)
+        for (int lun = 0; lun < 7; lun++) {         // images, with the SCSIMODE of the file
+            if (!lunSeen[lun])
+                continue;
+            const char *param = lunPath[lun];
+            if (!System.cfgRuntime) {
+                Scsi_LoadDevice(lun, param);
+            } else if ((System.Io.ScsiLun[lun] != 0) && (Scsi_DeviceType(lun) == System.Io.ScsiLun[lun])) {
+                if (strcmp(Scsi_PathPtr(lun, true), param) != 0)    // same image: kept (unsaved changes)
+                    Scsi_LoadDevice(lun, param);
+            } else {
+                strncpy(System.scsiNextPath[lun], param, sizeof(System.scsiNextPath[lun]) - 1);
+            }
+        }
+        if (System.configName != name)
+            strncpy(System.configName, name, 1023);
+        Net_ConfigCheck();                          // Load Config: network changes wait for the next start
+        if (System.syncTime)
+            Io_Clock_Sync();
+        fprintf(stderr, "config %s loaded\n", name);
+        return true;
+    }
+
+    return false;
+}
+
+bool saveSystemConfig(char *name) {
+    char xname[1024];
+    FILE *fd = fopen(expandPathOr(name, xname), "wt");
+    if (fd) {
+        fprintf(fd, "# Config file for MVME/147 Emulator\n");
+        
+        fprintf(fd, "# Ram from 0x00000000 up to 0x01000000\n");
+        fprintf(fd, "RAM %u\n", System.size_ramIN/1024);
+
+        fprintf(fd, "# VME Ram from Ram up to 0xE0000000\n");
+        fprintf(fd, "RAML %u\n", System.size_ramVMEL/1024);
+
+        fprintf(fd, "# 68030 Frequency\n");
+        fprintf(fd, "CPUFREQ %d\n", System.freq);
+
+        fprintf(fd, "# Turbo : maximum speed (timers follow the effective frequency)\n");
+        fprintf(fd, "TURBO %d\n", System.turbo ? 1 : 0);
+
+        char fbuf[32];
+        Fb_FormatConfig(fbuf, sizeof(fbuf), System.fbWidth, System.fbHeight, System.fbDepth);
+        fprintf(fd, "# Framebuffer after the RAM (EMFB FFFE8000, EMKM FFFE9000): none or WxHxD (D = 8, 16, 32)\n");
+        fprintf(fd, "FRAMEBUFFER %s\n", fbuf);
+
+        fprintf(fd, "# 147Bug confidence test at power up and RESET (PCC PURESET)\n");
+        fprintf(fd, "PUTEST %d\n", System.puTest ? 1 : 0);
+
+        if (System.symFile[0]) {
+            fprintf(fd, "# Debugger: kernel symbols (GNU ld map file of the kernel)\n");
+            fprintf(fd, "SYMBOLS %s\n", System.symFile);
+        }
+        if (System.dumpConsole[0]) {
+            fprintf(fd, "# Debugger: copy of the console output (SCC1 A) to a file, rewritten at each start\n");
+            fprintf(fd, "DUMP_CONSOLE %s\n", System.dumpConsole);
+        }
+
+        fprintf(fd, "# ROM banks: FF800000 (147Bug) and FFA00000 (secondary), image files of at most 2 MB\n");
+        fprintf(fd, "# (no line: empty bank, reads FF)\n");
+        if (System.romFile[0][0]) fprintf(fd, "ROM_BANK1 %s\n", System.romFile[0]);
+        if (System.romFile[1][0]) fprintf(fd, "ROM_BANK2 %s\n", System.romFile[1]);
+
+        Net_ConfigSave(fd);
+
+        fprintf(fd, "# MK48T02 year base: 1968 (NetBSD/mvme68k) or 1900 (OS-9)\n");
+        fprintf(fd, "RTC_BASE %d\n", System.rtcBase ? System.rtcBase : 1968);
+
+        fprintf(fd, "# FPU model : 68881 or 68882 (FSAVE frame sizes)\n");
+        fprintf(fd, "FPU %d\n", System.is68882 ? 68882 : 68881);
+
+        fprintf(fd, "# Serial line speed (character timing, all 4 ports), 0 = instantaneous\n");
+        fprintf(fd, "SERIAL_BAUD %u\n", System.serial_baud);
+
+        fprintf(fd, "# Backspace <-> Delete\n");
+        fprintf(fd, "CTRLH %d\n", System.ctrlH_del ? 1 : 0);
+
+        fprintf(fd, "# Synchronize clock\n");
+        fprintf(fd, "CLOCK %d\n", System.syncTime ? 1 : 0);
+
+        fprintf(fd, "# Serials Pseudo/SDL/namedTTY\n");
+        fprintf(fd, "SERIAL_A %d%d", System.TermA.isPseudo ? 1 : 0, System.TermA.isSDL ? 1 : 0);
+        if (System.TermA.ptty[0]) fprintf(fd, "%s", System.TermA.ptty);
+        fprintf(fd, "\n");
+        fprintf(fd, "SERIAL_B %d%d", System.TermB.isPseudo ? 1 : 0, System.TermB.isSDL ? 1 : 0);
+        if (System.TermB.ptty[0]) fprintf(fd, "%s", System.TermB.ptty);
+        fprintf(fd, "\n");
+        fprintf(fd, "SERIAL_C %d%d", System.TermC.isPseudo ? 1 : 0, System.TermC.isSDL ? 1 : 0);
+        if (System.TermC.ptty[0]) fprintf(fd, "%s", System.TermC.ptty);
+        fprintf(fd, "\n");
+        fprintf(fd, "SERIAL_D %d%d", System.TermD.isPseudo ? 1 : 0, System.TermD.isSDL ? 1 : 0);
+        if (System.TermD.ptty[0]) fprintf(fd, "%s", System.TermD.ptty);
+        fprintf(fd, "\n");
+
+        fprintf(fd, "# SCSI BUS devices\n");
+        fprintf(fd, "SCSIBUS ");
+        for (int lun = 0; lun < 7; lun++) {
+            fprintf(fd, "%d", System.Io.ScsiLun[lun]);
+        }
+        fprintf(fd, "\n");
+        fprintf(fd, "# Disk / CD-ROM images: 0 copy in RAM, 1 mapped on the file (disk read / write, CD-ROM read only); ignored for tapes\n");
+        fprintf(fd, "SCSIMODE ");
+        for (int lun = 0; lun < 7; lun++)
+            fprintf(fd, "%d", System.scsiMmap[lun] ? 1 : 0);
+        fprintf(fd, "\n");
+        for (int lun = 0; lun < 7; lun++) {
+            fprintf(fd, "# Scsi lun %d : file image\n", lun);
+            if (Scsi_DeviceType(lun) == System.Io.ScsiLun[lun])
+                fprintf(fd, "LUN%d %s\n", lun, Scsi_PathPtr(lun, true));
+            else                                        // type changed in the UI: image chosen for the next start
+                fprintf(fd, "LUN%d %s\n", lun, System.scsiNextPath[lun]);
+        }
+        
+        fprintf(fd, "# Battery backed ram");
+        for (int i = 0; i < 4096; i++) {
+            if ((i % 256) == 0) {
+                fprintf(fd, "\nBRAM%X ", i >> 8);
+            }
+            fprintf(fd, "%02X", System.Io.bram[i]);
+        }
+        fprintf(fd, "\n");
+        fprintf(fd, "# End of config file\n");
+        fclose(fd);
+        if (System.configName != name)
+            strncpy(System.configName, name, 1023);
+        fprintf(stderr, "config %s saved\n", name);
+        return true;
+    }
+    return false;
+}
+
+void System_Reset(void) {
+    Fb_Reset();
+    Cpu30_Reset();
+    Lance_Reset();
+    Scsi_Reset();
+    
+}
+
+// full reset from the UI (RESET, memory size, FPU, Load Config): to be called with
+// the emulation paused (System_Pause). The page caches (pointers into the old RAM)
+// are flushed by Cpu30_Reset (Mmu30_AtcFlushAll).
+void System_Restart(void) {
+    Bus_LoadRoms();                                 // ROM_BANKx files changed by Load Config
+    initSystem(System.size_ramIN, System.size_ramVMEL);
+    Io_Patch();
+    Io_Reset();                                     // PCC (including ABORT: pending NMI removed, otherwise taken
+                                                    // right after the restart), VMEchip, SCC
+    Pcc_PowerUp(System.puTest);                     // confidence test at restart if requested
+    System_Reset();
+}

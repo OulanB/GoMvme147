@@ -1,0 +1,171 @@
+//
+//  system.h
+//  Mvme147
+//
+//  Created by Olivier De Smet on 12/01/2017. & Claude
+//
+
+#ifndef SYSTEM_H
+#define SYSTEM_H
+
+#include "build_options.h"                     // TRACE_MODE, TRACE_HASH, RTC_FIXED, NET_OFF
+
+#include <stdlib.h>
+#include <stdio.h>
+
+#if defined (__clang__) || defined (__APPLE_CC__)
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_main.h>
+#include <SDL3/SDL_dialog.h>
+// #include <SDL3_image/SDL_image.h>
+#else
+#include <SDL.h>
+#include <SDL_main.h>
+#include <SDL_render.h>
+#include <SDL_dialog.h>
+//#include <SDL3_image/SDL_image.h>
+#endif
+
+#define VME10
+
+#include "types.h"
+
+#include "bus.h"
+#include "cpu30.h"
+#include "mmu30.h"
+#include "fpu881.h"
+
+#include "pcc.h"
+#include "vmechip.h"
+
+#include "scsi_sys.h"
+#include "scsi.h"
+
+#include "lance.h"
+#include "net.h"
+
+#include "serial.h"
+#include "io.h"
+
+#include "terminal.h"
+
+#include "ui.h"
+#include "debugger.h"
+#include "fb.h"
+
+//
+//   header file for mc 68000 processor and chipsets for chipmunk system
+//
+
+typedef struct {
+    BYTE        CpuId;                          // only for debugger
+//    BYTE        MmuId;
+
+    MC680x0     saveCpu;
+    MC680x0     Cpu;
+
+    BYTE        is68881;                        // FPU present (68881 or 68882)
+    BYTE        is68882;                        // model: 68882 (FSAVE frames 0x38/0xD4) otherwise 68881 (0x18/0xB4)
+    MC68881     Fpu;                            // mc 68881 fpu
+
+//    bool        is68851;                        // mc68851 present ?
+//    MC68851     Pmmu;                           // mc 68851 mmu
+
+    bool        syncTime;
+
+    DWORD       size_ramIN;
+    DWORD       size_ramVMEL;
+    BYTE        *ram;
+    DWORD       ramMax;
+
+    // framebuffer (FRAMEBUFFER line, fb.c): VRAM in System.ram right after the RAM,
+    // invisible to 147Bug (ramMax unchanged)
+    bool        fbEnabled;                      // framebuffer present (EMFB / EMKM registers decoded)
+    WORD        fbWidth;                        // requested size (0 = none), kept even if disabled
+    WORD        fbHeight;
+    BYTE        fbDepth;                        // bits per pixel: 8, 16 or 32
+    DWORD       fbStride;                       // bytes per row
+    DWORD       fbSize;                         // VRAM bytes (0 if disabled)
+    DWORD       fbBase;                         // VRAM physical address (= ramMax rounded to 1 MB)
+    DWORD       fbEnd;                          // end of the VRAM (excluded), = ramMax if disabled
+    
+    IO          Io;
+    
+    TERMINAL    TermA;
+    TERMINAL    TermB;
+    TERMINAL    TermC;
+    TERMINAL    TermD;
+    bool        ctrlH_del;
+    
+    QWORD       mstime;
+    
+    DWORD       freq;                   // nominal frequency (normal mode target, config file)
+    int         maxDuration;            // max cycles per slot (no longer used with the thread)
+
+    // emulation thread (read by the main thread: aligned words)
+    volatile bool   turbo;              // true: maximum speed
+    volatile uint64_t freq_eff;         // peripheral time base (cycles per second of guest
+                                        // time) = cycles160k * 160000; may exceed 4 GHz in turbo
+                                        // when idle (STOP counts 1200 cycles per pass)
+    volatile DWORD  mhz_x10;            // display: non-STOP cycles per real second / 100 000
+    volatile DWORD  load_pct;           // display: share of non-STOP cycles (0..100 %)
+    DWORD           serial_baud;        // serial channel rate (SERIAL_BAUD), 0 = instantaneous
+    volatile DWORD  mips_x100;          // display: instructions per second / 10 000
+    uint64_t        instructions;       // instructions executed (cumulative counter)
+    uint64_t        stop_cycles;        // cycles spent in STOP (cumulative counter)
+    BUS_STATE   bus;                    // bus error & all
+    BUS_STATE   bus_peek;               // for peek for debugger
+    
+    SDWORD      dcycles;                        // last "instruction" cycles duration
+    uint64_t    cycles;                         // cumulative instruction cycles
+    
+    DWORD       lastMEM;
+    BYTE        lastRW;
+            
+    volatile bool        ui;
+    bool        puTest;                         // 147Bug confidence test at start-up and on RESET (PURESET)
+    char        symFile[1024];                  // debugger: kernel symbols (GNU ld map file), SYMBOLS line
+    char        dumpConsole[1024];              // DUMP_CONSOLE line: copy of the console output (SCC1 A), "" = none
+    char        romFile[2][1024];               // ROM_BANK1 / ROM_BANK2 lines (as written, "" = empty bank)
+    BYTE        *rom[2];                        // 2 MB bank buffers (bus.c), NULL = empty bank (reads FF)
+    bool        sysreset_req;                   // VMEchip SRESET written: board reset after the slice
+    int         rtcBase;                        // MK48T02 year base: 0 (= 1968, NetBSD) or 1900 (OS-9), RTC_BASE line
+    bool        cfgRuntime;                     // loadSystemConfig while running (UI Load Config)
+    char        scsiNextPath[7][1024];          // image of a lun whose type changes (taken into account at restart)
+    bool        scsiMmap[7];                    // SCSIMODE: image of the disk / CD-ROM mapped on its file (applied
+                                                // at the next load of the image), false: RAM copy; ignored for tapes
+    
+    char        *configName;
+    char        *homePath;
+} SYSTEM;
+
+extern SYSTEM System;
+
+extern FILE *debugFd;
+
+// system
+void freqChange(void);
+
+void initSystem(DWORD ramX, DWORD ramVMEL);
+bool initSystemConfig(void);
+
+void System_Reset(void);
+void System_Restart(void);                  // new RAM (current sizes) + Io_Patch + System_Reset, emulation paused
+void System_TraceConfig(void);              // TRACE_MODE: frozen configuration (build_options.h)
+
+// for config
+bool expandPath(const char *path, char *expand);
+const char *expandPathOr(const char *path, char *expand);   // expanded, or path itself
+bool loadSystemConfig(char *name);
+bool saveSystemConfig(char *name);
+
+// emulation thread
+void System_StartEmu(void);             // after complete initialisation
+void System_StopEmu(void);              // before Terminal_Close / saves
+void System_Pause(void);                // blocks until actually stopped (nestable)
+void System_Resume(void);
+void System_SetTimeBase(int cycles160k); // timer base (PCC 160 kHz, LANCE, serial)
+
+DWORD getCpuReg(BYTE reg);
+
+#endif /* system_h */

@@ -1,0 +1,9 @@
+--- a/sys/arch/mvme68k/conf/majors.mvme68k
++++ b/sys/arch/mvme68k/conf/majors.mvme68k
+@@ -47,3 +47,6 @@
+ # Majors up to 143 are reserved for machine-dependent drivers.
+ # New machine-independent driver majors are assigned in 
+ # sys/conf/majors.
++
++# Em68030 emulator wscons device majors
++include "conf/majors.ws"

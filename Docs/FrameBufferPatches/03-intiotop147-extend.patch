@@ -1,0 +1,12 @@
+--- a/sys/arch/mvme68k/include/cpu.h
++++ b/sys/arch/mvme68k/include/cpu.h
+@@ -163,7 +163,8 @@ void	loadustp(paddr_t);
+
+ /* physical memory addresses where mvme147's onboard devices live */
+ #define	INTIOBASE147	(0xfffe0000u)
+-#define	INTIOTOP147	(0xfffe5000u)
++/* 2026.03 hha0x617: extended from 0xfffe5000 for Em68030 framebuffer at 0xfffe8000 */
++#define	INTIOTOP147	(0xfffea000u)
+
+ /* ditto for mvme1[67][27] */
+ #define	INTIOBASE1xx	(0xfff40000u)

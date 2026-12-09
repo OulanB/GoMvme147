@@ -1,0 +1,463 @@
+
+Copyright Motorola Inc. 1988, 1989, 1990, 1991, All Rights Reserved
+
+MVME147 Monitor/Debugger Release 2.42 - 8/1/91
+CPU running at 66 MHz
+
+FPC  passed test
+MMU  passed test
+Parity not detected
+
+*** WARNING *** Unreliable R/W to NVRAM; now using defaults from ROM
+
+COLD Start
+
+Onboard  RAM start = $00000000,  stop = $01FFFFFF
+
+147-Bug>env;d
+Update with Auto-Configuration Defaults
+
+Update Non-Volatile RAM [Y/N] = N? Y
+
+CPU clock frequency [16,20,25,32] = 66? 33
+
+Reset System [Y/N] = N? Y
+
+Copyright Motorola Inc. 1988, 1989, 1990, 1991, All Rights Reserved
+
+MVME147 Monitor/Debugger Release 2.42 - 8/1/91
+CPU running at 33 MHz
+
+FPC  passed test
+MMU  passed test
+Parity not detected
+
+COLD Start
+
+Onboard  RAM start = $00000000,  stop = $01FFFFFF
+
+147-Bug>iot;t
+
+Scanning system for available disk/tape controllers........
+    Disk Controllers Available
+
+ LUN   Type    Address  # dev
+  0   VME147  $FFFE4000   1   SCSI Addr = 0 -  SEAGATEST225N          1.00
+  1   VME147  $FFFE4000   1   SCSI Addr = 5 - ARCHIVE VIPER 150 21247 -005
+  2   VME147  $FFFE4000   1   SCSI Addr = 6 - Sony    CDU-76S         1.0 
+      VME147  $FFFE4000   *   SCSI Addr = 7
+
+
+Align LUNs to SCSI addresses [Y,N] N? y
+
+    Disk Controllers Available
+
+ LUN   Type    Address  # dev
+  0   VME147  $FFFE4000   1   SCSI Addr = 0 -  SEAGATEST225N          1.00
+  1   VME147  $FFFE4000   1   SCSI Addr = 1
+  2   VME147  $FFFE4000   1   SCSI Addr = 2
+  3   VME147  $FFFE4000   1   SCSI Addr = 3
+  4   VME147  $FFFE4000   1   SCSI Addr = 4
+  5   VME147  $FFFE4000   1   SCSI Addr = 5 - ARCHIVE VIPER 150 21247 -005
+  6   VME147  $FFFE4000   1   SCSI Addr = 6 - Sony    CDU-76S         1.0 
+      VME147  $FFFE4000   *   SCSI Addr = 7
+
+
+Save map in NVRAM [Y,N] N? y
+
+147-Bug>bo 5,0
+
+RAM address from VMEbus = $00000000
+
+Booting from: VME147, Controller 5, Device 0
+Loading File: a:netbsd-O2SFB
+
+Volume: NBSD
+
+IPL loaded at:  $003F0000
+>> NetBSD/mvme68k MVME147 tapeboot [1.7 (Mon Nov  2 16:34:32 UTC 2026)]
+3490324+78324=0x36743c
+Start @ 0x8000 [1=0x36f408-0x36f43c]...
+[   1.0000000] Copyright (c) 1996, 1997, 1998, 1999, 2000, 2001, 2002, 2003,
+[   1.0000000]     2004, 2005, 2006, 2007, 2008, 2009, 2010, 2011, 2012, 2013,
+[   1.0000000]     2014, 2015, 2016, 2017, 2018, 2019, 2020, 2021, 2022, 2023,
+[   1.0000000]     2024, 2025, 2026
+[   1.0000000]     The NetBSD Foundation, Inc.  All rights reserved.
+[   1.0000000] Copyright (c) 1982, 1986, 1989, 1991, 1993
+[   1.0000000]     The Regents of the University of California.  All rights reserved.
+
+[   1.0000000] NetBSD 11.1 (RAMDISK) #0: Mon Nov  2 16:34:32 UTC 2026
+[   1.0000000] 	mkrepro@mkrepro.NetBSD.org:/usr/src/sys/arch/mvme68k/compile/RAMDISK
+[   1.0000000] Motorola MVME-147S: 39.0MHz MC68030 CPU+MMU, MC68882 FPU
+[   1.0000000] total memory = 65536 KB (32768 KB on-board, 32768 KB VMEbus)
+[   1.0000000] avail memory = 60280 KB
+[   1.0000000] mainbus0 (root)
+[   1.0000000] pcc0 at mainbus0 address 0xfffe1000: Peripheral Channel Controller, rev 0, vecbase 0x40
+[   1.0000000] clock0 at pcc0 offset 0x0 ipl 5: delay_divisor 205
+[   1.0000000] zsc0 at pcc0 offset 0x2000 ipl 4: Zilog 8530 SCC at vector 0x43
+[   1.0000000] zstty0 at zsc0 channel 0 (console i/o)
+[   1.0000000] zstty1 at zsc0 channel 1
+[   1.0000000] zsc1 at pcc0 offset 0x2800 ipl 4: Zilog 8530 SCC at vector 0x43
+[   1.0000000] zstty2 at zsc1 channel 0
+[   1.0000000] zstty3 at zsc1 channel 1
+[   1.0000000] le0 at pcc0 offset 0x800 ipl 3: address 08:00:3e:2e:4e:d9
+[   1.0000000] le0: 8 receive buffers, 2 transmit buffers
+[   1.0000000] wdsc0 at pcc0 offset 0x3000 ipl 2: WD33C93 SCSI, target 7
+[   1.0000000] scsibus0 at wdsc0: 8 targets, 8 luns per target
+[   1.0000000] lpt at pcc0 offset 0x1800 not configured
+[   1.0000000] vmepcc at pcc0 offset 0x1000 not configured
+[   1.0000000] timekeeper0 at mainbus0 address 0xfffe0000: mk48t02 Time-Keeper RAM
+[   1.0000000] timekeeper0: 2048 bytes NVRAM plus Realtime Clock
+[   1.0000000] WARNING: system needs entropy for security; see entropy(7)
+[   1.0087967] scsibus0: waiting 2 seconds for devices to settle...
+[   3.0887780] sd0 at scsibus0 target 0 lun 0: <SEAGATE, ST225N, > disk fixed
+[   3.2587717] sd0: 290 MB, 1572 cyl, 9 head, 42 sec, 512 bytes/sect x 594216 sectors
+[   3.3787717] st0 at scsibus0 target 5 lun 0: <ARCHIVE, VIPER 150, > tape removable
+[   3.6077467] st0: density code 16, 512-byte blocks, write-enabled
+[   3.8687717] cd0 at scsibus0 target 6 lun 0: <Sony, CDU-76S, > cdrom removable
+[   4.0712780] boot device: <unknown>
+[   4.2387717] root on md0a dumps on md0b
+[   4.4387592] root file system type: ffs
+[   4.4763405] kern.module.path=/stand/mvme68k/11.1/modules
+	Welcome to the NetBSD/mvme68k RAMDISK root![   5.1987780] entropy: best effort
+
+
+This environment is designed to do only four things:
+ 1:  Partition your disk (use the command:  disklabel -i -I /dev/rsd?c)
+ 2:  Copy a miniroot image into the swap partition  (/dev/rsd?b)
+ 3:  Make that partition bootable (using 'installboot')
+ 4:  Reboot (using the swap partition, i.e. /dev/sd?b).
+
+Copying the miniroot can be done several ways, allowing the source of the
+miniroot image to be on any of these:
+    boot tape,  NFS server, TFTP server, rsh server
+
+The easiest is loading from tape, which is done as follows:
+	mt -f /dev/nrst0 rewind
+	mt -f /dev/nrst0 fsf 3
+	dd bs=8k if=/dev/nrst0 of=/dev/rsd0b
+(For help with other methods, please see the install notes.)
+
+After installing the boot block, reboot using the swap partition. That is,
+use "halt" then at the Bug monitor prompt use a command like:
+	1x7-Bug> bo 0,,b:
+
+To view this message again, type:  cat /.welcome
+# disklabel -i -I /dev/rsd0c
+Enter '?' for help
+partition>P
+3 partitions:
+#        size    offset     fstype [fsize bsize cpg/sgs]
+ c:    594216         0     unused      0     0        # (Cyl.      0 -   1571)
+partition>a
+Filesystem type [unused]: 4.2BSD
+Start offset ('x' to start after partition 'x') [0c, 0s, 0M]: 0c
+Partition size ('$' for all remaining) [0c, 0s, 0M]: 1500c
+ a:    567000         0     4.2BSD      0     0     0  # (Cyl.      0 -   1499)
+partition>b
+Filesystem type [unused]: swap
+Start offset ('x' to start after partition 'x') [0c, 0s, 0M]: a
+Partition size ('$' for all remaining) [0c, 0s, 0M]: $
+ b:     27216    567000       swap                     # (Cyl.   1500 -   1571)
+partition>P
+3 partitions:
+#        size    offset     fstype [fsize bsize cpg/sgs]
+ a:    567000         0     4.2BSD      0     0     0  # (Cyl.      0 -   1499)
+ b:     27216    567000       swap                     # (Cyl.   1500 -   1571)
+ c:    594216         0     unused      0     0        # (Cyl.      0 -   1571)
+partition>N
+Label name [fictitious]: NB11.1Inst
+partition>W
+Label disk [n]?y
+Label written
+partition>Q
+# mt -f /dev/nrst0 rewind
+# mt -f /dev/nrst0 fsf 3
+# dd if=/dev/nrst0 of=/dev/rsd0b bs=8k
+896+0 records in
+896+0 records out
+7340032 bytes transferred in 6.293 secs (1166380 bytes/sec)
+# mount /dev/sd0b /mnt
+# installboot /mnt/usr/mdec/bootsd /bootxx /dev/rsd0b
+# umount /dev/sd0b
+# halt
+halted by root
+[ 649.8187155] syncing disks... done
+[ 649.9607842] unmounting file systems...
+[ 650.0387092] unmounting done
+[ 650.1325655] halted
+
+147-Bug>reset
+Reset Local SCSI Bus [Y,N] N? y
+Automatic reset of known SCSI Buses on RESET [Y,N] = N? 
+Cold/Warm Reset flag [C,W] = C? 
+Execute Soft Reset [Y,N] N? y
+
+Copyright Motorola Inc. 1988, 1989, 1990, 1991, All Rights Reserved
+
+MVME147 Monitor/Debugger Release 2.42 - 8/1/91
+CPU running at 66 MHz
+
+FPC  passed test
+MMU  passed test
+Parity not detected
+
+COLD Start
+
+Onboard  RAM start = $00000000,  stop = $01FFFFFF
+
+147-Bug>bo 0,,b:
+
+RAM address from VMEbus = $00000000
+
+Booting from: VME147, Controller 0, Device 0
+Loading File: b:
+
+Volume: NBSD
+
+IPL loaded at:  $003F0000
+Boot: bug device: ctrl=0, dev=0
+
+bootxx: NetBSD/mvme68k first level bootstrap program [1.3 (Mon Nov  2 16:34:32 UTC 2026)]
+
+>> NetBSD/mvme68k MVME147 bootsd [1.5 (Mon Nov  2 16:34:32 UTC 2026)]
+2750420+85348[314912+191154]=0x33021c
+Start @ 0x8000 [1=0x2bc538-0x33821c]...
+[   1.0000000] Copyright (c) 1996, 1997, 1998, 1999, 2000, 2001, 2002, 2003,
+[   1.0000000]     2004, 2005, 2006, 2007, 2008, 2009, 2010, 2011, 2012, 2013,
+[   1.0000000]     2014, 2015, 2016, 2017, 2018, 2019, 2020, 2021, 2022, 2023,
+[   1.0000000]     2024, 2025, 2026
+[   1.0000000]     The NetBSD Foundation, Inc.  All rights reserved.
+[   1.0000000] Copyright (c) 1982, 1986, 1989, 1991, 1993
+[   1.0000000]     The Regents of the University of California.  All rights reserved.
+
+[   1.0000000] NetBSD 11.1 (GENERIC) #0: Mon Nov  2 16:34:32 UTC 2026
+[   1.0000000] 	mkrepro@mkrepro.NetBSD.org:/usr/src/sys/arch/mvme68k/compile/GENERIC
+[   1.0000000] Motorola MVME-147S: 39.0MHz MC68030 CPU+MMU, MC68882 FPU
+[   1.0000000] total memory = 65536 KB (32768 KB on-board, 32768 KB VMEbus)
+[   1.0000000] avail memory = 60360 KB
+[   1.0000000] mainbus0 (root)
+[   1.0000000] pcc0 at mainbus0 address 0xfffe1000: Peripheral Channel Controller, rev 0, vecbase 0x40
+[   1.0000000] clock0 at pcc0 offset 0x0 ipl 5: delay_divisor 205
+[   1.0000000] zsc0 at pcc0 offset 0x2000 ipl 4: Zilog 8530 SCC at vector 0x43
+[   1.0000000] zstty0 at zsc0 channel 0 (console i/o)
+[   1.0000000] zstty1 at zsc0 channel 1
+[   1.0000000] zsc1 at pcc0 offset 0x2800 ipl 4: Zilog 8530 SCC at vector 0x43
+[   1.0000000] zstty2 at zsc1 channel 0
+[   1.0000000] zstty3 at zsc1 channel 1
+[   1.0000000] le0 at pcc0 offset 0x800 ipl 3: address 08:00:3e:2e:4e:d9
+[   1.0000000] le0: 8 receive buffers, 2 transmit buffers
+[   1.0000000] wdsc0 at pcc0 offset 0x3000 ipl 2: WD33C93 SCSI, target 7
+[   1.0000000] scsibus0 at wdsc0: 8 targets, 8 luns per target
+[   1.0000000] lpt0 at pcc0 offset 0x1800 ipl 1: PCC Parallel Printer
+[   1.0000000] vmepcc0 at pcc0 offset 0x1000: Type 1 VMEchip, scon jumper enabled
+[   1.0000000] vme0 at vmepcc0
+[   1.0000000] timekeeper0 at mainbus0 address 0xfffe0000: mk48t02 Time-Keeper RAM
+[   1.0000000] timekeeper0: 2048 bytes NVRAM plus Realtime Clock
+[   1.0000000] WARNING: system needs entropy for security; see entropy(7)
+[   1.0087655] scsibus0: waiting 2 seconds for devices to settle...
+[   3.0887655] sd0 at scsibus0 target 0 lun 0: <SEAGATE, ST225N, > disk fixed
+[   3.2587405] sd0: 290 MB, 1572 cyl, 9 head, 42 sec, 512 bytes/sect x 594216 sectors
+[   3.3787405] st0 at scsibus0 target 5 lun 0: <ARCHIVE, VIPER 150, > tape removable
+[   3.6083780] st0: density code 16, 512-byte blocks, write-enabled
+[   3.8687405] cd0 at scsibus0 target 6 lun 0: <Sony, CDU-76S, > cdrom removable
+[   4.0787467] swwdog0: software watchdog initialized
+[   4.2134655] boot device: <unknown> (partition 1)
+[   4.4966842] root device: sd0b               <----------------- sd0b ENTER
+[   4.8573905] dump device (default sd0b):     <----------------- ENTER
+[   5.1345655] file system (default generic):  <----------------- ENTER
+[   5.3071592] root on sd0b dumps on sd0b
+[   5.5187405] root file system type: ffs
+[   5.5490092] kern.module.path=/stand/mvme68k/11.1/modules
+[   5.5987217] init path (default /sbin/init): <----------------- ENTER
+[   5.7902217] init: trying /sbin/init
+[   5.9287280] entropy: best effort
+erase ^H, werase ^W, kill ^U, intr ^C
+Terminal type? [vt100] <----------------------------------------- ENTER
+
+Erase is backspace.
+Welcome to the NetBSD/mvme68k installation miniroot.
+
+
+This installer now uses the new `sysinst' installer tool by default.  To
+use the old install or upgrade shell scripts instead, enter the options
+(OI) for Old Install or (OU) for Old Upgrade.
+
+The script-based installers may be removed in a future release.
+
+(I)nstall/Upgrade, (H)alt or (S)hell? I ENTER
+
+ NetBSD/mvme68k 11.1
+
+ This menu-driven tool is designed to help you install NetBSD to a hard disk,
+ or upgrade an existing NetBSD system, with a minimum of work.
+ In the following menus type the reference letter (a, b, c, ...) to select an
+ item, or type CTRL+N/CTRL+P to select the next/previous item.
+ The arrow keys and Page-up/Page-down may also work.
+ Activate the current selection from the menu by typing the enter key.
+ 
+ <- a ENTER 
+ <- a ENTER
+ <- b ENTER
+ <- a ENTER 
+ <- a ENTER
+ 
+ <- a change partition ENTER
+    <- f (newfs) ENTER
+    <- i (mount point) ENTER / ENTER
+    <- x (ok) ENTER 
+ -----------------------------------------------------------------------
+ We now have your disklabel partitions for sd0 below.  This is your last
+ chance to change them.
+
+ Flags: (I)nstall, (N)ewfs.  Total size: 290M, free: 0B
+
+     Start (sec)    End (sec)   Size (sec)  FS type Flag Filesystem
+    ------------ ------------ ------------ -------- ---- ----------------
+ a:            0       566999       567000      FFS IN   /
+ b:       567000       594215        27216     swap
+ c:            0       594215       594216 Whole disk
+    ------------ ------------ ------------ -------- ---- ----------------
+ e: Change input units (sectors/cylinders/MB/GB)
+ f: Edit name of the disk
+ g: Clone external partition(s)
+ h: Cancel
+ x: Partitions size ok
+ -----------------------------------------------------------------------
+ <- x ENTER
+ <- b ENTER
+ 
+ ...
+ ...
+ 
+ <- c (minimal installation) ENTER
+ 
+ <- a (CD-ROM/DVD) ENTER  (CTRL F12 -> turbo !!)
+ 
+ ...
+ ...
+ 
+  The extraction of the selected sets for NetBSD-11.1 is complete.  The system
+ is now able to boot from the selected hard disk.  To complete the
+ installation, sysinst will give you the opportunity to configure some 
+ essential thing first.
+
+<- ENTER
+
+ The root password of the newly installed system has not yet been initialized.
+ If you do not want to set a password, enter an empty line.
+
+Changing local password for root.
+New password:
+Password unchanged.
+passwd: /etc/master.passwd: unchanged
+
+
+  This system seems to lack a cryptographically strong pseudo random
+  number generator. There is not enough entropy available to create secure
+  keys (e.g. ssh host keys).                                                  
+                                            
+  If you plan to use this installation for production work and will
+  for example have ssh host keys generated, we strongly advise to complete
+  the entropy setup now!
+
+  You may use random data generated on another computer and load it
+  here, or you could enter random characters manually.
+
+<- a ENTER
+
+<- qsnjfxqzfhqf,skf;qjnv ENTER
+
+Finish your install then leave to the shell and 
+# halt
+
+halted by root
+[ 649.8187155] syncing disks... done
+[ 649.9607842] unmounting file systems...
+[ 650.0387092] unmounting done
+[ 650.1325655] halted
+
+147-Bug>reset
+Reset Local SCSI Bus [Y,N] N? y
+Automatic reset of known SCSI Buses on RESET [Y,N] = N? 
+Cold/Warm Reset flag [C,W] = C? 
+Execute Soft Reset [Y,N] N? y
+
+147-Bug>bo 0,,a:
+
+RAM address from VMEbus = $00000000
+
+Booting from: VME147, Controller 0, Device 0
+Loading File: a:
+
+Volume: NBSD
+
+IPL loaded at:  $003F0000
+Boot: bug device: ctrl=0, dev=0
+
+bootxx: NetBSD/mvme68k first level bootstrap program [1.3 (Mon Nov  2 16:34:32 UTC 2026)]
+
+>> NetBSD/mvme68k MVME147 bootsd [1.5 (Mon Nov  2 16:34:32 UTC 2026)]
+2750420+85348[314912+191154]=0x33021c
+Start @ 0x8000 [1=0x2bc538-0x33821c]...
+[   1.0000000] Copyright (c) 1996, 1997, 1998, 1999, 2000, 2001, 2002, 2003,
+[   1.0000000]     2004, 2005, 2006, 2007, 2008, 2009, 2010, 2011, 2012, 2013,
+[   1.0000000]     2014, 2015, 2016, 2017, 2018, 2019, 2020, 2021, 2022, 2023,
+[   1.0000000]     2024, 2025, 2026
+[   1.0000000]     The NetBSD Foundation, Inc.  All rights reserved.
+[   1.0000000] Copyright (c) 1982, 1986, 1989, 1991, 1993
+[   1.0000000]     The Regents of the University of California.  All rights reserved.
+
+[   1.0000000] NetBSD 11.1 (GENERIC) #0: Mon Nov  2 16:34:32 UTC 2026
+[   1.0000000] 	mkrepro@mkrepro.NetBSD.org:/usr/src/sys/arch/mvme68k/compile/GENERIC
+[   1.0000000] Motorola MVME-147S: 630.0MHz MC68030 CPU+MMU, MC68882 FPU
+[   1.0000000] total memory = 65536 KB (32768 KB on-board, 32768 KB VMEbus)
+[   1.0000000] avail memory = 60360 KB
+[   1.0000000] mainbus0 (root)
+[   1.0000000] pcc0 at mainbus0 address 0xfffe1000: Peripheral Channel Controller, rev 0, vecbase 0x40
+[   1.0000000] clock0 at pcc0 offset 0x0 ipl 5: delay_divisor 13
+[   1.0000000] zsc0 at pcc0 offset 0x2000 ipl 4: Zilog 8530 SCC at vector 0x43
+[   1.0000000] zstty0 at zsc0 channel 0 (console i/o)
+[   1.0000000] zstty1 at zsc0 channel 1
+[   1.0000000] zsc1 at pcc0 offset 0x2800 ipl 4: Zilog 8530 SCC at vector 0x43
+[   1.0000000] zstty2 at zsc1 channel 0
+[   1.0000000] zstty3 at zsc1 channel 1
+[   1.0000000] le0 at pcc0 offset 0x800 ipl 3: address 08:00:3e:2e:4e:d9
+[   1.0000000] le0: 8 receive buffers, 2 transmit buffers
+[   1.0000000] wdsc0 at pcc0 offset 0x3000 ipl 2: WD33C93 SCSI, target 7
+[   1.0000000] scsibus0 at wdsc0: 8 targets, 8 luns per target
+[   1.0000000] lpt0 at pcc0 offset 0x1800 ipl 1: PCC Parallel Printer
+[   1.0000000] vmepcc0 at pcc0 offset 0x1000: Type 1 VMEchip, scon jumper enabled
+[   1.0000000] vme0 at vmepcc0
+[   1.0000000] timekeeper0 at mainbus0 address 0xfffe0000: mk48t02 Time-Keeper RAM
+[   1.0000000] timekeeper0: 2048 bytes NVRAM plus Realtime Clock
+[   1.0000000] WARNING: system needs entropy for security; see entropy(7)
+[   1.0087780] scsibus0: waiting 2 seconds for devices to settle...
+[   3.0887717] sd0 at scsibus0 target 0 lun 0: <SEAGATE, ST225N, > disk fixed
+[   3.0995092] sd0: 290 MB, 1572 cyl, 9 head, 42 sec, 512 bytes/sect x 594216 sectors
+[   3.1102030] st0 at scsibus0 target 5 lun 0: <ARCHIVE, VIPER 150, > tape removable
+[   3.1189280] st0: density code 16, 512-byte blocks, write-enabled
+[   3.1305467] cd0 at scsibus0 target 6 lun 0: <Sony, CDU-76S, > cdrom removable
+[   3.1387405] swwdog0: software watchdog initialized
+[   3.1387405] boot device: <unknown>
+[   3.1387405] root device: sd0a                           <------------ sd0a ENTER 
+[   3.2618780] dump device (default sd0b):                 <------------ ENTER
+[   3.3354717] file system (default generic):              <------------ ENTER
+[   3.4855217] root on sd0a dumps on sd0b
+[   3.4893905] root file system type: ffs
+[   3.4893905] kern.module.path=/stand/mvme68k/11.1/modules
+[   3.5030467] init path (default /sbin/init):             <------------ ENTER
+[   3.5753717] init: trying /sbin/init
+[   3.6486717] entropy: best effort
+/etc/rc.conf is not configured.  Multiuser boot aborted.
+Enter pathname of shell or RETURN for /bin/sh: 
+# df
+Filesystem      1K-blocks         Used        Avail %Cap Mounted on
+root_device        274747       203143        57867  78% /
+# export TERM=vt100
+# mount -u -o rw /
+# sysinst 
+
+
+
+

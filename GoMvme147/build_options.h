@@ -1,0 +1,68 @@
+//
+//  build_options.h
+//  Mvme147
+//
+//  Created by Olivier De Smet on 27/11/2026. & Claude
+//
+//  Compile-time options shared by the whole emulator (included by system.h).
+//
+//  TRACE_MODE: one switch for a deterministic run (TRACE_HASH non-regression traces).
+//  It enables:
+//    - TRACE_HASH : state hash written / compared (see system.c, MVME_TRACE_* variables)
+//    - RTC_FIXED  : the MK48T02 starts at a fixed date and follows emulated time (io.c)
+//    - NET_OFF    : no host network engine, the wire stays empty (net.c)
+//    - a frozen configuration (System_TraceConfig, system.c), applied after every
+//      configuration load and every UI change, whatever the config file says:
+//      turbo off (also F12), TRACE_CPUFREQ, TRACE_RAM_KB, TRACE_RAML_KB, the four
+//      serial ports on SDL only (no pty), and TRACE_SERIAL_BAUD if defined.
+//  Still up to the user: no keyboard input, disks and config not saved between runs.
+//
+//  Each option can also be enabled on its own below, without TRACE_MODE.
+//
+
+#ifndef BUILD_OPTIONS_H
+#define BUILD_OPTIONS_H
+
+// #define TRACE_MODE
+
+// #define TRACE_HASH
+// #define RTC_FIXED 1795608000                 // 2026-11-25 12:00:00 UTC (seconds since 1970)
+// #define NET_OFF
+
+// ----------------------------------------------------------------------------
+//  Frozen configuration of TRACE_MODE
+// ----------------------------------------------------------------------------
+#define TRACE_CPUFREQ       200                  // MHz (System.freq is in Hz)
+#define TRACE_RAM_KB        32768               // on-board RAM: 32 MB
+#define TRACE_RAML_KB       0                   // no VME RAM (faster NetBSD start-up)
+// #define TRACE_SERIAL_BAUD   115200           // otherwise SERIAL_BAUD of the config file
+// ROM files of the reference (otherwise the ROM_BANKx lines of the config file; the reference
+// was recorded with 147Bug 2.42 in bank 1 and the VxWorks boot ROM vxbbe2 in bank 2)
+// #define TRACE_ROM_BANK1     "~/MVME/Roms/bug242_147.bin"
+// #define TRACE_ROM_BANK2     "~/MVME/Roms/vxbbe2.bin"
+
+// ----------------------------------------------------------------------------
+//  Default file names (an environment variable, when set, takes precedence)
+// ----------------------------------------------------------------------------
+#define CONFIG_FILE_DEFAULT     "~/MVME/mvme147_netbsd_install.config"                          // configuration file loaded at start-up
+#define CONFIG_FILE_FALLBACK    "./mvme147.config"                                      // used if CONFIG_FILE_DEFAULT cannot be expanded
+#define TRACE_FILE_DEFAULT      "/Users/olivier/MVME/mvme147_trace_hash.txt"            // MVME_TRACE_FILE
+#define TRACE_REF_DEFAULT       "/Users/olivier/MVME/Ref/mvme147_trace_hash_ref1.txt"   // MVME_TRACE_REF (NULL: no comparison)
+#define TRACE_SHIFT_DEFAULT     24                                                      // MVME_TRACE_SHIFT
+#define OPSTATS_FILE_DEFAULT    "opstats.txt"                                           // MVME_OPSTATS (PROFILE_OPS)
+#define POLLSTATS_FILE_DEFAULT  "pollstats.txt"                                         // MVME_POLLSTATS (PROFILE_POLL)
+
+// ----------------------------------------------------------------------------
+#ifdef TRACE_MODE
+#ifndef TRACE_HASH
+#define TRACE_HASH
+#endif
+#ifndef RTC_FIXED
+#define RTC_FIXED 1795608000                    // 2026-11-25 12:00:00 UTC
+#endif
+#ifndef NET_OFF
+#define NET_OFF
+#endif
+#endif
+
+#endif /* BUILD_OPTIONS_H */
