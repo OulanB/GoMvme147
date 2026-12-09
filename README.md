@@ -13,9 +13,11 @@ Build from an old (~ 10 years old) code base and Claude help.
 - Scsi disk (size multiple of 512 bytes, upto 8 GB ?), cd-rom, memory mapped or loaded in ram (don't forget to save !)
 - Rtc & Bram: synchronised for NetBSD or os-9/68k
 - Lance ethernet with libslirp configured as Qemu (ssh -p 2222 user@localhost, scp -P 2222 ... works from host, remote X display also)
-- New : frame buffer inspired from (https://github.com/hha0x617/Em68030-Guest-NetBSD)
+- New : frame buffer inspired from [LINK](https://github.com/hha0x617/Em68030-Guest-NetBSD)
 - Xcode project, can be compiled from Build on Linux, NetBSD and MacOs
 You need to download the 147-Bug v2.42 image file somewhere (v2.50 is bugged for scsi)
+You need to install SDL3 and libslirp.
+On mac, for SDL3 use a framework and for libslirp you can compiled it yoursel -> /usr/local/lib
 
 Main window :
 - left click : show next serial SDL emulated VT100 terminal (0(console) -> 1 -> 2-> 3 -> 0 ...)
@@ -32,11 +34,11 @@ NetBSD 11.1 mvme68k: (infos in Doc and Wiki)
 - patch for kernel to allow 3 GB+ ram (Lance buffers not allocated otherwise).
 - patch for kernel to support frame-buffer, mouse, keyboard as a classic wscons.
 - use mac68k Xserver.tgz for using X11R7 with the frame-buffer.
-- patched kernels can be downloaded (https://drive.google.com/file/d/1htGGnGbQGTyjnjATQKfy1WrrTLyJd5Lz/view?usp=sharing).
+- patched kernels can be downloaded ([LINK](https://drive.google.com/file/d/1htGGnGbQGTyjnjATQKfy1WrrTLyJd5Lz/view?usp=sharing)).
   - Serial patch (can use all serial speeds)
   - Frame buffer patch, 4KB or 8KB pages.
 - configuration file for NetBSD install given (create an image disk of 300 MB for a minimal install)
-- tape for booting (https://drive.google.com/file/d/1aQ6Qcu8-FypZ0qqRlF8g4QusZuZ5owLC/view?usp=sharing)
+- tape for booting ([LINK](https://drive.google.com/file/d/1aQ6Qcu8-FypZ0qqRlF8g4QusZuZ5owLC/view?usp=sharing))
 - to use wsconsole add wscons=YES in /etc/rc.conf, see etc_ttys.txt for ttys config
 - for ptty copy/paste, add kern.tty.qsize=16384 in /etc/sysctl.conf
   
