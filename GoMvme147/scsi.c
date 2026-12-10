@@ -755,6 +755,14 @@ static void update_irq(void) {
     if (card->regs[AUXILIARY_STATUS] & AUXILIARY_STATUS_INT) {
         return;                                     // previous status not read yet
     }
+    // A received byte still waiting in the Data register (polled I/O, DBR set):
+    // the interrupt is only generated once the host has emptied the FIFO
+    // (datasheet: the host must service DBR until the interrupt occurs).
+    // 147Bug 2.43 tests INT before DBR and would otherwise never read the
+    // status / message bytes; indir_reg_r() calls update_irq() again.
+    if ((card->regs[AUXILIARY_STATUS] & AUXILIARY_STATUS_DBR) && !data_fifo_empty()) {
+        return;
+    }
     while (!irq_fifo_empty()) {
         const uint8_t status = irq_fifo_pop();
         if (irq_suppressed(status)) {
@@ -1821,8 +1829,10 @@ static uint8_t indir_reg_r(void)
         bool was_full = data_fifo_full();
         ret = data_fifo_pop();
         SCSI_DBG("SCSI: read %s -> %02X\n", regnames[card->addr], ret);
-        if (data_fifo_empty())
+        if (data_fifo_empty()) {
             card->regs[AUXILIARY_STATUS] &= ~AUXILIARY_STATUS_DBR;
+            update_irq();                       // interrupt held while the byte was unread
+        }
         if (was_full || (polled_sat_data_in() && data_fifo_empty()))
             step(false);                        // room again: acknowledge the next byte
         break;

@@ -1422,12 +1422,12 @@ static bool disk_geometry(SCSI_DISC *g, uint64_t size) {
         return false;
     g->type = 0;
     g->bytes_per_sector = 512;
-    g->nheads = 16;
+    g->nheads = 64;
     g->nsectors = 32;
     g->totalsectors = (DWORD)(size / 512);
-    g->ncylinders = g->totalsectors / (16 * 32);            // informational (MODE SENSE pages 3 and 4)
-    fprintf(stderr, "[SD] image of %llu bytes: generic geometry, %u blocks of 512 bytes\n",
-            (unsigned long long)size, g->totalsectors);
+    g->ncylinders = g->totalsectors / (g->nheads * g->nsectors);            // informational (MODE SENSE pages 3 and 4)
+    fprintf(stderr, "[SD] image of %llu bytes: generic geometry, %u blocks of 512 bytes, %u cylinders\n",
+            (unsigned long long)size, g->totalsectors, g->ncylinders);
     return true;
 }
 

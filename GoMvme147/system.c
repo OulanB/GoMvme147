@@ -337,6 +337,7 @@ static int SDLCALL emu_main(void *arg) {
     uint64_t now = SDL_GetTicksNS();
     uint64_t next = now;
     bool     turbo = false;
+    DWORD    f_cur = System.freq;               // nominal frequency of the current slices
     // turbo time base control
     uint64_t t_ref = now, t_prev = now;     // real time origin, start of the slice
     int64_t  ticks_done = 0;                // PCC ticks produced since t_ref
@@ -368,17 +369,24 @@ static int SDLCALL emu_main(void *arg) {
         bool in_bug = ((pc >= 0xFF800000) && (pc < 0xFF840000)) ||
                       ((pc < 0x8000) && (System.Cpu.SR.sr & 0x2000));
         bool want = System.turbo && !in_bug;
+        // nominal frequency of the slice: capped while 147Bug runs (see BUG_FREQ_MAX)
+        DWORD fnom = System.freq;
+#if defined(BUG_FREQ_MAX) && !defined(TRACE_MODE)
+        if (in_bug && fnom > BUG_FREQ_MAX)
+            fnom = BUG_FREQ_MAX;
+#endif
 #ifdef TRACE_MODE
         want = false;                       // deterministic run: fixed nominal time base
 #endif
-        if (want != turbo) {                // mode change
+        if (want != turbo || fnom != f_cur) {   // mode or nominal frequency change
             turbo = want;
+            f_cur = fnom;
             now = next = t_ref = t_prev = SDL_GetTicksNS();
             ticks_done = 0;
             if (!turbo)
-                System_SetTimeBase((int)(System.freq / 160000));    // fixed nominal time base
+                System_SetTimeBase((int)(fnom / 160000));           // fixed nominal time base
         }
-
+        
         // debugger: stopped -> sleep without emulating (as in System_Pause: no catch-up on
         // resume, emulated time only stops), tracing or breakpoints -> debug loop
         int dmode = Dbg_SliceMode();
@@ -395,7 +403,7 @@ static int SDLCALL emu_main(void *arg) {
         }
         Dbg_Park(false);
 
-        int64_t  slice = (int64_t)(System.freq / 1000);
+        int64_t  slice = (int64_t)(fnom / 1000);
         int      c160k = pcc->cycles160k;
         int64_t  tc0   = pcc->tcycles;
         uint64_t c0    = System.cycles;

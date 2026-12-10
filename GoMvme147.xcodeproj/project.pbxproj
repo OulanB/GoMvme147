@@ -34,6 +34,7 @@
 		0930750430C980E70089F529 /* Exceptions for "Docs" folder in "GoMvme147" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
+				etc_ttys.txt,
 				Example01.jpg,
 				"FrameBufferPatches/01-files-mvme68k.patch",
 				"FrameBufferPatches/02-mainbus-emfb.patch",

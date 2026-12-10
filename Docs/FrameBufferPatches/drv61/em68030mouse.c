@@ -83,6 +83,7 @@ struct emmouse_softc {
 /* Prototypes for cross-driver calls from em68030kbd.c */
 void	emmouse_button_input(uint16_t, int);
 void	emmouse_move_input(int16_t, int16_t);
+void	emmouse_wheel_input(int16_t, int16_t);
 
 /* Global pointer for emkbd to deliver button events */
 static struct emmouse_softc *emmouse_instance;
@@ -172,6 +173,37 @@ emmouse_move_input(int16_t dx, int16_t dy)
 
 	wsmouse_input(sc->sc_wsmousedev_rel, sc->sc_buttons,
 	    (int)dx, (int)dy, 0, 0, WSMOUSE_INPUT_DELTA);
+}
+
+/*
+ * Called by emkbd when a wheel event (type 4) is read from FIFO.
+ * dz: vertical steps, < 0 up, > 0 down; dw: horizontal steps, < 0 left,
+ * > 0 right (wscons convention: X maps them to buttons 4 5 6 7 with
+ * ZAxisMapping). Both are deltas, also on the absolute device.
+ */
+void
+emmouse_wheel_input(int16_t dz, int16_t dw)
+{
+	struct emmouse_softc *sc = emmouse_instance;
+	uint16_t x, y;
+
+	if (sc == NULL || (dz == 0 && dw == 0))
+		return;
+
+	if (sc->sc_wsmousedev != NULL) {
+		x = bus_space_read_2(sc->sc_bust, sc->sc_regh,
+		    EMKM_REG_MOUSE_ABS_X);
+		y = bus_space_read_2(sc->sc_bust, sc->sc_regh,
+		    EMKM_REG_MOUSE_ABS_Y);
+		wsmouse_input(sc->sc_wsmousedev, sc->sc_buttons,
+		    (int)x, (int)y, (int)dz, (int)dw,
+		    WSMOUSE_INPUT_ABSOLUTE_X | WSMOUSE_INPUT_ABSOLUTE_Y);
+	}
+
+	if (sc->sc_wsmousedev_rel != NULL) {
+		wsmouse_input(sc->sc_wsmousedev_rel, sc->sc_buttons,
+		    0, 0, (int)dz, (int)dw, WSMOUSE_INPUT_DELTA);
+	}
 }
 
 static int

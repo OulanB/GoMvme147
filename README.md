@@ -16,7 +16,7 @@ Build from an old (~ 10 years old) code base and Claude help.
 - New : frame buffer inspired from [LINK](https://github.com/hha0x617/Em68030-Guest-NetBSD)
 - Xcode project, it can be compiled from Build on Linux, NetBSD and MacOs, see Makefiles
 
-You need to download the 147-Bug v2.42 image file somewhere (v2.50 is bugged for scsi)
+You need to download the 147-Bug v2.42 image file somewhere, now works with 2.43, 2.44 and 2.50 versions
 
 You need to install SDL3 and libslirp.
 

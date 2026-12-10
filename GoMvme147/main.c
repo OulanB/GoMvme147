@@ -89,20 +89,16 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[]) {
         System.Io.ScsiLun[5] = 3;
         System.Io.ScsiLun[6] = 2;
         Scsi_Connect();
-//        Scsi_LoadDevice(0, "/Users/olivier/Emuls/Vme/Images/NetBSD2GO.hpi");
-//        Scsi_LoadDevice(1, "/Users/olivier/Emuls/Vme/Images/SD1.hpi");
-//        Scsi_LoadDevice(5, "/Users/olivier/Emuls/Vme/Images/install/netbsdboot.tap");
-//        Scsi_LoadDevice(6, "/Users/olivier/Emuls/Vme/Images/NetBSD-11.1-mvme68k.iso");
         System_TraceConfig();                       // TRACE_MODE only (also done by loadSystemConfig)
     }
     Bus_LoadRoms();                                     // ROM_BANK1 / ROM_BANK2 files
     Net_Init();                                         // NET_SLIRP_DHCP, NET_HOSTFWD_xxx lines read
     Io_Patch();
 
-    Terminal_Init(&System.TermA, 1, textureSerial1, renderer, 1, 0); // , System.TermA.isSDL, System.TermA.isPseudo, System.TermA.ptty[0] ? System.TermA.ptty : NULL);  // VT52, serial1, channel 0
-    Terminal_Init(&System.TermB, 2, textureSerial2, renderer, 1, 1); // , System.TermB.isSDL, System.TermB.isPseudo, System.TermB.ptty[0] ? System.TermB.ptty : NULL);  // VT52, serial1, channel 1
-    Terminal_Init(&System.TermC, 2, textureSerial3, renderer, 2, 0); // , System.TermC.isSDL, System.TermC.isPseudo, System.TermC.ptty[0] ? System.TermC.ptty : NULL);  // VT52, serial2, channel 0
-    Terminal_Init(&System.TermD, 2, textureSerial4, renderer, 2, 1); // , System.TermD.isSDL, System.TermD.isPseudo, System.TermD.ptty[0] ? System.TermD.ptty : NULL);  // VT52, serial2, channel 1
+    Terminal_Init(&System.TermA, TERM_VT100, textureSerial1, renderer, 1, 0); // VT52, serial1, channel A (console)
+    Terminal_Init(&System.TermB, TERM_VT100, textureSerial2, renderer, 1, 1); // VT52, serial1, channel B
+    Terminal_Init(&System.TermC, TERM_VT100, textureSerial3, renderer, 2, 0); // VT52, serial2, channel A
+    Terminal_Init(&System.TermD, TERM_VT100, textureSerial4, renderer, 2, 1); // VT52, serial2, channel B
 
     initSystem(System.size_ramIN, System.size_ramVMEL);  // as base
     Pcc_PowerUp(System.puTest);                         // PURESET: 147Bug confidence test
@@ -120,15 +116,10 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[]) {
     return SDL_APP_CONTINUE;  /* carry on with the program! */
 }
 
-float dxFloat = 0.0f;
-float dyFloat = 0.0f;
-BYTE flags = 0;
-char title[80];
-
 /* This function runs when a new event (mouse input, keypresses, etc) occurs. */
 SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event) {
     if (event->type == SDL_EVENT_QUIT) {
-        return SDL_APP_CONTINUE;
+        return SDL_APP_CONTINUE;    // do not end with CMD Q, quit by closing main window
 //        return SDL_APP_SUCCESS;  /* end the program, reporting success to the OS. */
     }
     if (Dbg_Event(event))                           // event of the debugger window: handled there

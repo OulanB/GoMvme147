@@ -15,7 +15,7 @@ static PCC *Pcc;
 // #define DEBUG_DMA_RW
 // #define DEBUG_SCSI
 // #define DEBUG_SWI
-#define DEBUG_LANCE
+// #define DEBUG_LANCE
 
 bool Pcc_Freq_Change(int freq) {
     bool res = false;
