@@ -3,6 +3,11 @@ Somes patches on a mvme68k kernel source code.
 To get the Frame buffer use the patches in the other directory.
 
 Patch for SCC : in arch/mvme68k/dev/zs.c, avoid a race condition at boot
+
+solution from netbsd team:
+https://www.netbsd.org/~thorpej/mvme147-boot-intr-patch.txt
+
+solution from Claude:
 ======================================== Original
 #ifdef MVME147
 /*

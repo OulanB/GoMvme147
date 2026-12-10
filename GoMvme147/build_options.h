@@ -29,6 +29,13 @@
 // #define RTC_FIXED 1795608000                 // 2026-11-25 12:00:00 UTC (seconds since 1970)
 // #define NET_OFF
 
+// Frequency cap while 147Bug runs (Hz): 147Bug 2.43 checks that the MK48T02 seconds advance
+// within a loop count calibrated for real boards, while the RTC follows host time; above
+// about 31 MHz the check times out and 147Bug stops the clock (ST bit). 25 MHz here is seen
+// as a 33 MHz 68030 by the 147Bug frequency measurement. Not applied in TRACE_MODE.
+// Comment out to run 147Bug at CPUFREQ.
+#define BUG_FREQ_MAX        25000000
+
 // ----------------------------------------------------------------------------
 //  Frozen configuration of TRACE_MODE
 // ----------------------------------------------------------------------------
@@ -44,7 +51,7 @@
 // ----------------------------------------------------------------------------
 //  Default file names (an environment variable, when set, takes precedence)
 // ----------------------------------------------------------------------------
-#define CONFIG_FILE_DEFAULT     "~/MVME/mvme147_netbsd_300.config"                          // configuration file loaded at start-up
+#define CONFIG_FILE_DEFAULT     "~/MVME/mvme147_netbsd_20GB.config"                          // configuration file loaded at start-up
 #define CONFIG_FILE_FALLBACK    "./mvme147.config"                                      // used if CONFIG_FILE_DEFAULT cannot be expanded
 #define TRACE_FILE_DEFAULT      "/Users/olivier/MVME/mvme147_trace_hash.txt"            // MVME_TRACE_FILE
 #define TRACE_REF_DEFAULT       "/Users/olivier/MVME/Ref/mvme147_trace_hash_ref1.txt"   // MVME_TRACE_REF (NULL: no comparison)

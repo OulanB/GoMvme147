@@ -59,7 +59,6 @@
 
 typedef struct {
     BYTE        CpuId;                          // only for debugger
-//    BYTE        MmuId;
 
     MC680x0     saveCpu;
     MC680x0     Cpu;
@@ -67,9 +66,6 @@ typedef struct {
     BYTE        is68881;                        // FPU present (68881 or 68882)
     BYTE        is68882;                        // model: 68882 (FSAVE frames 0x38/0xD4) otherwise 68881 (0x18/0xB4)
     MC68881     Fpu;                            // mc 68881 fpu
-
-//    bool        is68851;                        // mc68851 present ?
-//    MC68851     Pmmu;                           // mc 68851 mmu
 
     bool        syncTime;
 

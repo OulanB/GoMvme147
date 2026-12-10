@@ -65,10 +65,12 @@ __KERNEL_RCSID(0, "$NetBSD$");
 #define EMKM_EVENT_KEY		1
 #define EMKM_EVENT_MOUSE_MOVE	2
 #define EMKM_EVENT_MOUSE_BTN	3
+#define EMKM_EVENT_WHEEL	4	/* VALUE = dz, VALUE2 = dw */
 
 /* Provided by em68030mouse.c */
 void	emmouse_button_input(uint16_t, int);
 void	emmouse_move_input(int16_t, int16_t);
+void	emmouse_wheel_input(int16_t, int16_t);
 
 /* Poll interval in hz ticks (10ms = hz/100) */
 #define EMKBD_POLL_INTERVAL	(hz / 100)
@@ -176,6 +178,15 @@ emkbd_read_event(bus_space_tag_t bust, bus_space_handle_t regh, int *press)
 		int16_t dy = (int16_t)bus_space_read_2(bust, regh,
 		    EMKM_REG_EVENT_VALUE2);
 		emmouse_move_input(dx, dy);
+		return 0;
+	}
+
+	if (type == EMKM_EVENT_WHEEL) {
+		/* Forward wheel steps (wscons signs) to the mouse driver */
+		int16_t dz = (int16_t)value;
+		int16_t dw = (int16_t)bus_space_read_2(bust, regh,
+		    EMKM_REG_EVENT_VALUE2);
+		emmouse_wheel_input(dz, dw);
 		return 0;
 	}
 

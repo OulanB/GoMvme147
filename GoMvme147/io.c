@@ -14,7 +14,6 @@
 // #define DEBUG_REGS
 
 // #define DEBUG_BRAM
-#define DEBUG_PCC
 // #define DEBUG_CLOCK
 // #define DEBUG_SERIAL
 // #define DEBUG_PRINTER
@@ -220,7 +219,9 @@ static void clock_write(WORD reg, BYTE data) {
                 Io->clk_date = Io->bram[CLK_DATE] & 0x3F;
                 Io->clk_month = Io->bram[CLK_MONTH] & 0x1F;
                 Io->clk_year = Io->bram[CLK_YEAR];
-                Io->clk_last = rtc_now_ms();
+                uint64_t now = rtc_now_ms();
+                Io->clk_last = Io->clk_stop ? now : now - ((now - Io->clk_last) % 1000);
+//                Io->clk_last = rtc_now_ms();
 #ifdef DEBUG_CLOCK
                 fprintf(stderr, "load clock %x:%x:%x %x/%x/%x\n", Io->clk_hours, Io->clk_minutes, Io->clk_seconds,
                         Io->clk_date, Io->clk_month, Io->clk_year);
@@ -278,6 +279,11 @@ static void clock_write(WORD reg, BYTE data) {
     }
 }
 
+#ifdef DEBUG_CLOCK
+static BYTE last_sec= 0;
+static int sec_count = 0;
+#endif
+
 static BYTE clock_read(WORD reg) {
     if ((reg & 0xF) != 0x8)
         updateRTC(rtc_now_ms());
@@ -292,7 +298,13 @@ static BYTE clock_read(WORD reg) {
         case 0x09:  // seconds & STOP bit
             data = Io->bram[CLK_SECONDS] | (Io->clk_stop ? 0x80 : 0);
 #ifdef DEBUG_CLOCK
-            fprintf(stderr, "CLK secs -> %02X\n", data);
+            if (data != last_sec) {
+                fprintf(stderr, "CLK secs was read %02X %d times and now is %02X\n", last_sec, sec_count, data);
+                last_sec = data;
+                sec_count = 0;
+            } else {
+                sec_count++;
+            }
 #endif
             break;
         case 0x0A:  // minutes
@@ -508,6 +520,10 @@ void Io_Write(BYTE *dataPtr, WORD addr, BYTE s) {
 //    System.bus = BUS_ERROR;
     return;
 }
+
+#ifdef DEBUG_TIMER
+BYTE last_timer1_ctrl = 0;
+#endif
 
 void Io_Read(BYTE *dataPtr, WORD addr, BYTE s) {
     if (addr + s <= 0x1000) {                                 // bram

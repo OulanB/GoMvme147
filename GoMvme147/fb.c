@@ -17,10 +17,11 @@
 //  EMKM, FFFE9000 (32 bytes):
 //    00-03 R  MAGIC      "EMKM" (454D4B4D)
 //    04    R  EVENT_COUNT pending events (clamped to 255)
-//    05    R  EVENT_TYPE  1 key, 2 mouse move, 3 mouse button (0: FIFO empty)
+//    05    R  EVENT_TYPE  1 key, 2 mouse move, 3 mouse button, 4 wheel (0: FIFO empty)
 //    06-07 R  EVENT_CODE  Linux KEY_* / BTN_* code
-//    08-09 R  EVENT_VALUE key / button: 0 release, 1 press; move: signed dx
-//    0A-0B R  EVENT_VALUE2 move: signed dy
+//    08-09 R  EVENT_VALUE key / button: 0 release, 1 press; move: signed dx;
+//                         wheel: signed vertical steps (wscons dz: < 0 up, > 0 down)
+//    0A-0B R  EVENT_VALUE2 move: signed dy; wheel: signed horizontal steps (dw: > 0 right)
 //    0C    W  EVENT_ACK   any value: front event removed
 //    10    RW IRQ_ENABLE  bit 0 (stored only: no interrupt, the drivers poll)
 //    11    R  IRQ_STATUS  bit 0: event available
@@ -53,6 +54,11 @@
 #define EV_KEY          1
 #define EV_MOVE         2
 #define EV_BTN          3
+#define EV_WHEEL        4                       // s68: VALUE = dz, VALUE2 = dw (wscons signs)
+
+// Wheel direction: by default the guest scrolls like the host (macOS "natural"
+// scrolling included). Define it to send the physical direction of the wheel instead.
+//#define FB_WHEEL_PHYSICAL
 
 #define BTN_LEFT        0x110                   // Linux button codes
 #define BTN_RIGHT       0x111
@@ -95,6 +101,7 @@ static bool force = true;                       // redraw even without a VRAM ch
 static bool grab = false;                       // relative mouse mode (Ctrl+Alt+G)
 static bool cursorHidden = false;               // host cursor hidden while over the window
 static float accX, accY;                        // fractional parts of the relative moves
+static float wheelX, wheelY;                    // fractional wheel steps (trackpads)
 static bool pressed[256];                       // Linux key codes sent as pressed
 static char title[128];
 
@@ -262,7 +269,7 @@ void Fb_IoWrite(BYTE *dataPtr, DWORD addr, BYTE s) {
 //
 static bool fifo_push(BYTE type, WORD code, SWORD value, SWORD value2) {
     int room = FIFO_SIZE - fifo_count();
-    if ((room <= 0) || ((type == EV_MOVE) && (room <= FIFO_KEEP)))
+    if ((room <= 0) || (((type == EV_MOVE) || (type == EV_WHEEL)) && (room <= FIFO_KEEP)))
         return false;
     int h = SDL_GetAtomicInt(&fifoHead);
     FB_EVENT *e = &fifo[h & (FIFO_SIZE - 1)];
@@ -458,6 +465,26 @@ static void mouse_relative(float rx, float ry) {
     mouse_to((int)(old >> 16) + dx, (int)(old & 0xFFFF) + dy);
 }
 
+// wheel: SDL y > 0 = away from the user (up), x > 0 = right; trackpads give fractions,
+// accumulated until a whole step. wscons (xf86-input-mouse ZAxisMapping "4 5 6 7"):
+// dz < 0 = up (button 4), dz > 0 = down (5), dw < 0 = left (6), dw > 0 = right (7)
+static void mouse_wheel(const SDL_MouseWheelEvent *w) {
+    float x = w->x, y = w->y;
+#ifdef FB_WHEEL_PHYSICAL
+    if (w->direction == SDL_MOUSEWHEEL_FLIPPED) { x = -x; y = -y; }
+#endif
+    if (!grab) mouse_window(w->mouse_x, w->mouse_y);
+    wheelX += x;
+    wheelY += y;
+    int sx = (int)wheelX, sy = (int)wheelY;
+    wheelX -= (float)sx;
+    wheelY -= (float)sy;
+    if (sx > 127) sx = 127; else if (sx < -127) sx = -127;
+    if (sy > 127) sy = 127; else if (sy < -127) sy = -127;
+    if (sx || sy)
+        fifo_push(EV_WHEEL, 0, (SWORD)-sy, (SWORD)sx);
+}
+
 bool Fb_Event(void *ev) {
     SDL_Event *e = (SDL_Event *)ev;
     if ((win == NULL) || (SDL_GetWindowFromEvent(e) != win))
@@ -484,7 +511,7 @@ bool Fb_Event(void *ev) {
             break;
         case SDL_EVENT_KEY_DOWN: {
             SDL_Keymod m = e->key.mod;
-            if ((e->key.key == SDLK_F10) || (e->key.key == SDLK_F11) || (e->key.key == SDLK_F12)) {
+            if ((m & SDL_KMOD_CTRL) && ((e->key.key == SDLK_F10) || (e->key.key == SDLK_F11) || (e->key.key == SDLK_F12))) {
                 if (e->key.repeat) break;
                 if (e->key.key == SDLK_F10) Dbg_Toggle();
                 else if (e->key.key == SDLK_F11) Fb_Toggle();
@@ -511,6 +538,9 @@ bool Fb_Event(void *ev) {
         case SDL_EVENT_MOUSE_MOTION:
             if (grab) mouse_relative(e->motion.xrel, e->motion.yrel);
             else mouse_window(e->motion.x, e->motion.y);
+            break;
+        case SDL_EVENT_MOUSE_WHEEL:
+            mouse_wheel(&e->wheel);
             break;
         case SDL_EVENT_MOUSE_BUTTON_DOWN:
         case SDL_EVENT_MOUSE_BUTTON_UP: {
