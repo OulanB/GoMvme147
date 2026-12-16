@@ -827,6 +827,13 @@ void Lance_Read(BYTE *dataPtr, WORD addr, BYTE s) {
     }
 }
 
+// emulation thread: a frame is being sent or received, or host frames wait for the
+// receiver (turbo: not idle time, see system.c). The transmit ring poll (timer_poll) is
+// always armed while TXON and does not count.
+bool Lance_Busy(void) {
+    return (lance->timer_send > 0) || (lance->timer_recv > 0) || (Net_RxQueued() > 0);
+}
+
 void Lance_DoTimers(void) {
     SDWORD cycles = lance->acc;                 // cycles elapsed since the last service
     lance->acc = 0;

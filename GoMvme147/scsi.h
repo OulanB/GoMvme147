@@ -11,7 +11,8 @@
 // #define SCSI_DEBUG 1
 
 #ifdef SCSI_DEBUG
-#define SCSI_DBG(...)   fprintf(stderr, __VA_ARGS__)
+// traces start at the first selection of SCSI_DEBUG_TARGET (scsi.c, do_debug)
+#define SCSI_DBG(...)   do { if (do_debug) fprintf(stderr, __VA_ARGS__); } while (0)
 #else
 #define SCSI_DBG(...)   do { if (0) fprintf(stderr, __VA_ARGS__); } while (0)   // still type-checked, no code
 #endif

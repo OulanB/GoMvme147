@@ -288,7 +288,7 @@ static void _pty_poll(TERMINAL *self) {
     uint64_t now = (uint64_t)System.cycles;
     if (now < self->pty_next_read)
         return;
-    uint64_t f = System.freq_eff ? (uint64_t)System.freq_eff : (System.freq ? (uint64_t)System.freq : 16000000u);
+    uint64_t f = System_FreqEff();
     self->pty_next_read = now + f / 1000;
     int room = TERM_INPUT_SIZE - self->in_count;
     if (room <= 0)

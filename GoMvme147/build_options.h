@@ -51,10 +51,14 @@
 // ----------------------------------------------------------------------------
 //  Default file names (an environment variable, when set, takes precedence)
 // ----------------------------------------------------------------------------
-#define CONFIG_FILE_DEFAULT     "~/MVME/mvme147_netbsd_20GB.config"                          // configuration file loaded at start-up
+#ifdef TRACE_MODE
+#define CONFIG_FILE_DEFAULT     "~/MVME/Ref/mvme147_netbsd.config"                          // configuration file loaded at start-up
+#else
+#define CONFIG_FILE_DEFAULT     "~/MVME/mvme147_netbsd.config"                          // configuration file loaded at start-up
+#endif
 #define CONFIG_FILE_FALLBACK    "./mvme147.config"                                      // used if CONFIG_FILE_DEFAULT cannot be expanded
-#define TRACE_FILE_DEFAULT      "/Users/olivier/MVME/mvme147_trace_hash.txt"            // MVME_TRACE_FILE
-#define TRACE_REF_DEFAULT       "/Users/olivier/MVME/Ref/mvme147_trace_hash_ref1.txt"   // MVME_TRACE_REF (NULL: no comparison)
+#define TRACE_FILE_DEFAULT      "~/MVME/mvme147_trace_hash.txt"            // MVME_TRACE_FILE
+#define TRACE_REF_DEFAULT       "~/MVME/Ref/mvme147_trace_hash_ref4.txt"   // MVME_TRACE_REF (NULL: no comparison)
 #define TRACE_SHIFT_DEFAULT     24                                                      // MVME_TRACE_SHIFT
 #define OPSTATS_FILE_DEFAULT    "opstats.txt"                                           // MVME_OPSTATS (PROFILE_OPS)
 #define POLLSTATS_FILE_DEFAULT  "pollstats.txt"                                         // MVME_POLLSTATS (PROFILE_POLL)

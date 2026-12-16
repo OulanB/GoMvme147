@@ -88,6 +88,7 @@ void Net_Exit(void);
 
 int  Net_Send(const BYTE *frame, int len);  // LANCE -> wire (frame without FCS)
 void Net_Poll(void);                        // host sockets and timeouts
+int  Net_RxQueued(void);                    // host frames waiting for the LANCE
 void Net_RxPump(void);                      // wire -> LANCE (queue)
 
 #endif /* net_h */

@@ -537,6 +537,11 @@ void Net_Poll(void) {
 #endif
 }
 
+// frames received from the host network and not yet given to the LANCE
+int Net_RxQueued(void) {
+    return rxq_count;
+}
+
 void Net_RxPump(void) {
 #ifdef NET_OFF
     return;

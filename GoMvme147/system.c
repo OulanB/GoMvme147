@@ -46,6 +46,7 @@ void initSystem(DWORD ramIN, DWORD ramVMEL) {
     fprintf(stderr, "System want %08X %08X\n", ramIN, ramVMEL);
     
     System.CpuId = 3;   // 68030
+//    System.is68851 = false;
     Cpu30_InitOps();
         
     if (ramIN > 0x02000000) ramIN = 0x02000000;
@@ -72,7 +73,20 @@ void initSystem(DWORD ramIN, DWORD ramVMEL) {
     
     fprintf(stderr, "got ram upto %08X\n", System.ramMax);
     
+//    Vme_Init(&System.Vme, System.ramVMEL, System.ramVMEH);    // some memory
+    
+//    if (System.isMvme400) {
+//        Mvme400_Init(&System.Mvme400);
+//    }
+//    if (System.isMvme410) {
+//        Mvme410_Init(&System.Mvme410);
+//    }
+    
+//    Terminal_Reset(&System.Term1);
+
+//    Cpu30_Reset();
     freqChange();
+//    SystemReset(true);
 }
 
 
@@ -249,50 +263,6 @@ void trace_hash_step(void) {
     }
 }
 #endif
-/*
-void Cpu30_RunFor(int64_t cycles) {
-    IO      *io  = &System.Io;
-    PCC     *pcc = &io->Pcc;
-    AM7990  *ln  = &io->Lance;
-    SCSI    *sc  = &io->Scsi;
-    uint64_t n   = 0;
-
-    uint64_t st  = 0;
-
-    while (cycles >= 0) {
-        int dcycles = Cpu30_DoOp();
-        n++;
-#ifdef TRACE_HASH
-        trace_hash_step();
-#endif
-        if (System.Cpu.state == STOP)
-            st += dcycles;                      // processor stopped: waiting for an interrupt
-        cycles -= dcycles;
-
-        pcc->tcycles += dcycles;
-        if (pcc->tcycles >= pcc->cycles160k) {
-            Pcc_DoTimers(0);                    // cycles already added to tcycles
-        }
-
-        ln->acc += dcycles;
-        if (ln->acc >= ln->budget) {
-            Lance_DoTimers();
-        }
-
-        io->Serials_cycles -= dcycles;
-        if (io->Serials_cycles < 0) {
-            Serials_Do();
-            io->Serials_cycles += 1000;
-        }
-
-        if (sc->active) {
-            Scsi_DoTimer();
-        }
-    }
-    System.instructions += n;
-    System.stop_cycles += st;
-}
-*/
 //################
 //#
 //#    Emulation thread
@@ -386,7 +356,7 @@ static int SDLCALL emu_main(void *arg) {
             if (!turbo)
                 System_SetTimeBase((int)(fnom / 160000));           // fixed nominal time base
         }
-        
+
         // debugger: stopped -> sleep without emulating (as in System_Pause: no catch-up on
         // resume, emulated time only stops), tracing or breakpoints -> debug loop
         int dmode = Dbg_SliceMode();
@@ -442,7 +412,12 @@ static int SDLCALL emu_main(void *arg) {
             // advances with the STOP passes (Scsi_DoTimer, 8 cycles per pass). This is not
             // idle time: no nominal pacing, otherwise I/O phases (make depend) run at nominal
             // real-time speed and turbo gives them nothing.
-            bool io_wait = io0 || System.Io.Scsi.active;
+            // s72: same for a serial transmission in progress: the driver refills the one-byte
+            // transmit buffer from its TxIP interrupt within one character time; at nominal
+            // speed it is too slow and the console ran at about a third of SERIAL_BAUD.
+            // s73: also while a serial channel receives, and while the LANCE sends or receives
+            // a frame or host frames wait for it (network throughput).
+            bool io_wait = io0 || System.Io.Scsi.active || Serials_Busy() || Lance_Busy();
             if ((ds * 2 > dc) && !io_wait) {
                 // mostly in STOP: at least the nominal speed, as in normal mode.
                 // Sleep until the deadline; if the wake-up is late (macOS coalesces

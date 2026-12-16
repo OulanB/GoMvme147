@@ -7,8 +7,12 @@
 //
 //  Corrected asynchronous-only Z85C30/Z85X30 serial-port model.
 //
+//  This file intentionally keeps the same external entry points as serial.c:
+//      Serial_Init(), Serial_Reset(), Serial_Write(), Serial_Read(),
+//      Serial_receive(), Serials_Do()
+//
 //  It implements the parts of the Z85C30 that matter for the Mvme147 serial
-//  ports:
+//  ports described in serial.c:
 //    - Z85X30 register-pointer access (WR0 D2-D0, Point High)
 //    - WR0 commands, WR1 interrupt modes, WR3/WR5 enables, WR9 reset/MIE
 //    - WR15 WR7' selector and 85C30 extended-read mapping
@@ -375,21 +379,38 @@ static QWORD scc_char_cycles(void)
     DWORD baud = System.serial_baud;
     if (baud == 0)
         return 0;
-    QWORD f = System.freq_eff ? (QWORD)System.freq_eff : (System.freq ? (QWORD)System.freq : 16000000u);
+    QWORD f = (QWORD)System_FreqEff();
     return f * 10u / baud;
 }
 
-static void scc_service_tx(Z8530 *ch)
+// Ask for a service of the channels at the next instruction (a register access may have
+// started a transmission, enabled a receiver or emptied the receive FIFO).
+static void scc_kick(void)
 {
-    QWORD now = (QWORD)System.cycles;
+    System.Io.Serials_next = 0;
+}
+
+static void deadline_min(QWORD *next, QWORD t)
+{
+    if (t < *next)
+        *next = t;
+}
+
+// Transmitter of one channel. Returns true when the interrupt state may have changed;
+// lowers *next to the end of the character being shifted out.
+static bool scc_service_tx(Z8530 *ch, QWORD now, QWORD *next)
+{
+    bool changed = false;
 
     // 1. End of the character in the transmit shift register.
     if (ch->tx_shift_busy && now >= ch->tx_shift_end) {
         ch->tx_shift_busy = false;
         // Local Loopback (WR14 D4): internal transmitter output is also
         // routed to the receiver.  TxD remains connected to the terminal.
-        if (ch->w[SCC_WR14] & 0x10u)
+        if (ch->w[SCC_WR14] & 0x10u) {
             scc_receive(ch, ch->tx_shift_data);
+            changed = true;
+        }
     }
 
     // 2. Transmit buffer -> shift register (only when the shift register is free).
@@ -408,6 +429,7 @@ static void scc_service_tx(Z8530 *ch)
             // time.  If the IE is not set, the IP is never set (2.4.4.3).
             if (ch->w[SCC_WR1] & SCC_WR1_TX_IE) {
                 ch->ip_tx = true;
+                changed = true;
 #ifdef DEBUG_TX_TIME
     fprintf(stderr, "TxIP %s cyc=%llu\n", ch->name, (unsigned long long)System.cycles);
 #endif
@@ -417,6 +439,10 @@ static void scc_service_tx(Z8530 *ch)
 
     // RR1 D0 All Sent : buffer and shift register empty.
     ch->all_sent = !ch->tx_full && !ch->tx_shift_busy;
+
+    if (ch->tx_shift_busy)
+        deadline_min(next, ch->tx_shift_end);
+    return changed;
 }
 
 // ---------------------------------------------------------------------------
@@ -434,22 +460,40 @@ static void scc_service_tx(Z8530 *ch)
 // so a program that never drives RTS (147Bug) is not blocked, and only while DTR is
 // asserted : when NetBSD halts it drops DTR and RTS together and leaves WR1 / WR3 as they
 // are (WR5 EA -> 68), and 147Bug, which drives neither, must still receive.
-static void scc_service_rx(Z8530 *ch)
+// Receiver of one channel. Returns true when a character entered the FIFO; lowers *next
+// to the moment the next character may arrive (character time after the last one), or to
+// the next look at an empty input queue (poll). Nothing is due while the FIFO holds a
+// character or the receiver is disabled: reading the data register or writing a control
+// register asks for a service (scc_kick).
+static bool scc_service_rx(Z8530 *ch, QWORD now, QWORD poll, QWORD *next)
 {
-    QWORD now = (QWORD)System.cycles;
     int c;
 
-    if (ch->terminal == NULL || now < ch->rx_next)
-        return;
-    if (!scc_rx_active(ch) || ch->rx_count != 0)
-        return;
-    if (ch->rts_seen && ((ch->w[SCC_WR5] & (SCC_WR5_DTR | SCC_WR5_RTS)) == SCC_WR5_DTR))
-        return;                          // receiver not ready (DTR asserted, RTS deasserted)
+    if (ch->terminal == NULL || !scc_rx_active(ch) || ch->rx_count != 0)
+        return false;
+    if (now < ch->rx_next) {                    // previous character still arriving
+        deadline_min(next, ch->rx_next);
+        return false;
+    }
+    if (now < ch->rx_poll) {                    // input queue was empty a moment ago
+        deadline_min(next, ch->rx_poll);
+        return false;
+    }
+    if (ch->rts_seen && ((ch->w[SCC_WR5] & (SCC_WR5_DTR | SCC_WR5_RTS)) == SCC_WR5_DTR)) {
+        ch->rx_poll = now + poll;               // receiver not ready (DTR asserted, RTS deasserted)
+        deadline_min(next, ch->rx_poll);
+        return false;
+    }
     c = Terminal_GetInput(ch->terminal);
-    if (c < 0)
-        return;
+    if (c < 0) {
+        ch->rx_poll = now + poll;
+        deadline_min(next, ch->rx_poll);
+        return false;
+    }
     scc_receive(ch, (BYTE)c);
     ch->rx_next = now + scc_char_cycles();
+    ch->rx_poll = 0;
+    return true;                                // next: when the guest has read the FIFO
 }
 
 // ---------------------------------------------------------------------------
@@ -480,6 +524,7 @@ static void scc_reset_channel(SERIAL *s, int chan, bool hard)
 
     ch->rx_head = ch->rx_tail = ch->rx_count = 0;
     ch->rx_next = 0;
+    ch->rx_poll = 0;
     ch->tx_data = 0;
     ch->tx_full = false;
     ch->tx_shift_busy = false;
@@ -508,6 +553,7 @@ void Serial_Reset(SERIAL *s, int chan, bool hard)
 
     scc_reset_channel(s, chan, hard);
     scc_update_irq(s);
+    scc_kick();
 }
 
 static void scc_write_data(Z8530 *ch, BYTE data)
@@ -992,6 +1038,7 @@ void Serial_Init(SERIAL *s, TERMINAL *termA, TERMINAL *termB, char *name) {
     // Shared line : this chip no longer requests ; the other chip may still do.
     scc_shared_level = -1;                  // force Io_Int with the real OR of both chips
     scc_drive_shared_line();
+    scc_kick();
 }
 
 void Serial_Write(SERIAL *s, int reg, BYTE data)
@@ -1018,6 +1065,7 @@ void Serial_Write(SERIAL *s, int reg, BYTE data)
     }
 
     scc_update_irq(s);
+    scc_kick();                          // a transmission or a receiver may start
 }
 
 BYTE Serial_Read(SERIAL *s, int reg)
@@ -1029,6 +1077,7 @@ BYTE Serial_Read(SERIAL *s, int reg)
         BYTE data = 0;
         scc_serial_get(&s->r[1], &data);
         scc_update_irq(s);
+        scc_kick();                      // FIFO emptied: the next character may come
 #ifdef DEBUG_SERIAL
         fprintf(stderr, "%s channel B data %02X\n", s->name, data);
 #endif
@@ -1040,6 +1089,7 @@ BYTE Serial_Read(SERIAL *s, int reg)
         BYTE data = 0;
         scc_serial_get(&s->r[0], &data);
         scc_update_irq(s);
+        scc_kick();                      // FIFO emptied: the next character may come
 #ifdef DEBUG_SERIAL
         fprintf(stderr, "%s channel A data %02X\n", s->name, data);
 #endif
@@ -1061,6 +1111,7 @@ void Serial_Receive(SERIAL *s, int chan, BYTE data)
 
     scc_receive(&s->r[chan], data);
     scc_update_irq(s);
+    scc_kick();
 }
 
 // ---------------------------------------------------------------------------
@@ -1130,22 +1181,45 @@ static void scc_update_irq(SERIAL *s)
 // Periodic channel service
 // ---------------------------------------------------------------------------
 
-static int idx = 0;
+// s72: called by the emulation loop when System.cycles reaches System.Io.Serials_next.
+// Every channel is served at each call (before s72: one channel per call, every 1000
+// cycles, so each channel was seen every 4000 cycles and character times were rounded up
+// to that period); then the next event of the four channels is computed: end of the
+// character being sent, arrival of the next received character, or the next look at an
+// empty terminal input queue (about 1 ms of guest time). The interrupt state of a chip is
+// recomputed only when one of its channels changed (register accesses do it themselves).
+static bool scc_busy = false;               // a channel was transmitting or receiving at the last service
+
+// emulation thread: is a serial channel transmitting or receiving? (turbo: not idle time,
+// see system.c). Receiving: a character in the FIFO or one arriving (s73: a paste into vi
+// at nominal speed lost characters in the guest).
+bool Serials_Busy(void)
+{
+    return scc_busy;
+}
 
 void Serials_Do(void)
 {
-    SERIAL *ser;
-    int chan;
+    SERIAL *chips[2] = { &System.Io.Serial1, &System.Io.Serial2 };
+    QWORD now  = (QWORD)System.cycles;
+    QWORD next = ~(QWORD)0;
+    QWORD poll = System_FreqEff() / 1000u;      // empty input queue: look again after ~1 ms
+    bool  busy = false;
+    if (poll < 1000u)
+        poll = 1000u;
 
-    // idx 0/1 -> chip 2 (ports 3/4), idx 2/3 -> chip 1 (ports 1/2).
-    ser = (idx > 1) ? &System.Io.Serial2 : &System.Io.Serial1;
-    chan = 1 - (idx & 1);
-
-    scc_service_tx(&ser->r[chan]);
-    scc_service_rx(&ser->r[chan]);
-    scc_update_irq(ser);
-
-    idx++;
-    if (idx == 4)
-        idx = 0;
+    for (int k = 0; k < 2; k++) {
+        SERIAL *ser = chips[k];
+        bool changed = false;
+        for (int chan = 0; chan < 2; chan++) {
+            changed |= scc_service_tx(&ser->r[chan], now, &next);
+            changed |= scc_service_rx(&ser->r[chan], now, poll, &next);
+            const Z8530 *ch = &ser->r[chan];
+            busy |= ch->tx_shift_busy || ch->tx_full || (ch->rx_count != 0) || (now < ch->rx_next);
+        }
+        if (changed)
+            scc_update_irq(ser);
+    }
+    System.Io.Serials_next = next;
+    scc_busy = busy;
 }

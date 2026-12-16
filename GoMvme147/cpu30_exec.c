@@ -365,12 +365,34 @@ int Cpu30_DoOp(void) {
 void trace_hash_step(void);                     // system.c
 #endif
 
-// emulation loop (moved from system.c to inline doOp30; body unchanged)
+// peripherals after each instruction (same code in Cpu30_RunFor and Cpu30_RunForDebug):
+// PCC timers, LANCE timers, serial channels, SCSI controller
+static inline __attribute__((always_inline)) void io_after_op(int dcycles) {
+    IO     *io  = &System.Io;
+    PCC    *pcc = &io->Pcc;
+    AM7990 *ln  = &io->Lance;
+
+    pcc->tcycles += dcycles;
+    if (pcc->tcycles >= pcc->cycles160k) {
+        Pcc_DoTimers(0);                        // cycles already added to tcycles
+    }
+
+    ln->acc += dcycles;
+    if (ln->acc >= ln->budget) {
+        Lance_DoTimers();
+    }
+
+    if (System.cycles >= io->Serials_next) {     // next serial event (s72: absolute deadline)
+        Serials_Do();
+    }
+
+    if (io->Scsi.active) {
+        Scsi_DoTimer();
+    }
+}
+
+// emulation loop (moved from system.c to inline doOp30)
 void Cpu30_RunFor(int64_t cycles) {
-    IO      *io  = &System.Io;
-    PCC     *pcc = &io->Pcc;
-    AM7990  *ln  = &io->Lance;
-    SCSI    *sc  = &io->Scsi;
     uint64_t n   = 0;
 
     uint64_t st  = 0;
@@ -388,25 +410,7 @@ void Cpu30_RunFor(int64_t cycles) {
             st += dcycles;                      // processor stopped: waiting for an interrupt
         cycles -= dcycles;
 
-        pcc->tcycles += dcycles;
-        if (pcc->tcycles >= pcc->cycles160k) {
-            Pcc_DoTimers(0);                    // cycles already added to tcycles
-        }
-
-        ln->acc += dcycles;
-        if (ln->acc >= ln->budget) {
-            Lance_DoTimers();
-        }
-
-        io->Serials_cycles -= dcycles;
-        if (io->Serials_cycles < 0) {
-            Serials_Do();
-            io->Serials_cycles += 1000;
-        }
-
-        if (sc->active) {
-            Scsi_DoTimer();
-        }
+        io_after_op(dcycles);
     }
     System.instructions += n;
     System.stop_cycles += st;
@@ -417,10 +421,6 @@ void Cpu30_RunFor(int64_t cycles) {
 // debugger traces or has breakpoints; Cpu30_RunFor itself is unchanged. Returns early when
 // the debugger stops, after the peripherals have been served for the last instruction.
 void Cpu30_RunForDebug(int64_t cycles) {
-    IO      *io  = &System.Io;
-    PCC     *pcc = &io->Pcc;
-    AM7990  *ln  = &io->Lance;
-    SCSI    *sc  = &io->Scsi;
     uint64_t n   = 0;
 
     uint64_t st  = 0;
@@ -441,25 +441,7 @@ void Cpu30_RunForDebug(int64_t cycles) {
             st += dcycles;                      // processor stopped: waiting for an interrupt
         cycles -= dcycles;
 
-        pcc->tcycles += dcycles;
-        if (pcc->tcycles >= pcc->cycles160k) {
-            Pcc_DoTimers(0);                    // cycles already added to tcycles
-        }
-
-        ln->acc += dcycles;
-        if (ln->acc >= ln->budget) {
-            Lance_DoTimers();
-        }
-
-        io->Serials_cycles -= dcycles;
-        if (io->Serials_cycles < 0) {
-            Serials_Do();
-            io->Serials_cycles += 1000;
-        }
-
-        if (sc->active) {
-            Scsi_DoTimer();
-        }
+        io_after_op(dcycles);
 
         if (Dbg_AfterOp(was_stopped))
             break;

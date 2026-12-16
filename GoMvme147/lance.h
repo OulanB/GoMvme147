@@ -105,6 +105,7 @@ void Lance_Reset(void);             // hardware reset
 void Lance_Write(BYTE *dataPtr, WORD addr, BYTE s);
 void Lance_Read(BYTE *dataPtr, WORD addr, BYTE s);
 
+bool Lance_Busy(void);              // frame in progress or host frames queued (turbo)
 void Lance_DoTimers(void);          // when acc >= budget (Cpu30_RunFor / Io_DoTimers)
 
 // receive a frame coming from the "wire" (without FCS): phase 2

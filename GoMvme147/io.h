@@ -85,7 +85,7 @@ typedef struct {
     SERIAL      Serial2;         // from FFFE3800 to FFFE3801 and repeat up to FFFE3FFF     // channel B
                                  // from FFFE3802 to FFFE3803 and repeat up to FFFE3FFF     // channel A
     BYTE        Serials_vector;
-    int64_t     Serials_cycles;
+    uint64_t    Serials_next;       // System.cycles of the next serial event (Serials_Do); 0 = at once
     SCSI        Scsi;               // from FFFE4000 to FFFE401F and repeat up to FFFE4FFF
         
     BYTE        ScsiLun[8];       // device on bus lun

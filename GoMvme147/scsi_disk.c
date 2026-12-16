@@ -474,19 +474,57 @@ static bool hard_disk_range(SCSI_DEV *dev);
 
 static char __buff[512];
 
-static void scsi_message(SCSI_DEV *dev) {
-    if(dev->cmd_buffer[0] & 0x80) {
+// Message out phase finished (cmd_buffer[0..cmd_size-1]). Returns true when a reply in
+// MESSAGE IN has been queued (the caller then runs the control queue).
+// s69: an extended message after IDENTIFY gets an answer, as a real target gives one.
+// SYNCHRONOUS DATA TRANSFER REQUEST (01 03 01 period offset) is answered with the same
+// period and offset 0 (asynchronous transfers, always acceptable); any other extended
+// message gets MESSAGE REJECT. The 147Bug SCSI firmware sends IDENTIFY + SDTR on the first
+// attach of a synchronous CCS disk (System V/68 dinit) and fails with "script mismatch"
+// ($15) when the target goes straight to the command phase.
+static bool scsi_message(SCSI_DEV *dev) {
+    int i = 0;
+    if(dev->cmd_size > 0 && (dev->cmd_buffer[0] & 0x80)) {
         dev->identify = dev->cmd_buffer[0];
 #ifdef DEBUG_DATA_CM
             fprintf(stderr, "  [SD] dev%d scsi_message IDENTIFY %02X\n", dev->id, dev->identify);
 #endif
-        return;
+        i = 1;
+    }
+    if (i >= dev->cmd_size)
+        return false;
+    if (dev->cmd_buffer[i] == SM_EXTENDED_MSG && i + 1 < dev->cmd_size) {
+        scsi_control *c;
+        if (dev->cmd_buffer[i + 1] == 3 && i + 4 < dev->cmd_size && dev->cmd_buffer[i + 2] == 0x01) {
+            BYTE period = dev->cmd_buffer[i + 3];
+#ifdef DEBUG_CMD
+            fprintf(stderr, "  [SD] dev%d SDTR period=%02x offset=%02x -> asynchronous\n",
+                    dev->id, period, dev->cmd_buffer[i + 4]);
+#endif
+            const BYTE reply[5] = { SM_EXTENDED_MSG, 3, 0x01, period, 0x00 };
+            for (int k = 0; k < 5; k++) {
+                c = buf_control_push(dev);
+                c->action = BC_MESSAGE_1;
+                c->param1 = reply[k];
+            }
+        } else {
+#ifdef DEBUG_CMD
+            fprintf(stderr, "  [SD] dev%d extended message %02x rejected\n", dev->id, dev->cmd_buffer[i + 2]);
+#endif
+            c = buf_control_push(dev);
+            c->action = BC_MESSAGE_1;
+            c->param1 = SM_MSG_REJECT;
+        }
+        c = buf_control_push(dev);
+        c->action = BC_MSG_OR_COMMAND;          // then COMMAND phase (or MESSAGE OUT if ATN)
+        return true;
     }
     int c = sprintf(__buff, "  [SD] dev%d Unknown message ", dev->id);
     for (int i=0; i != dev->cmd_size; i++)
         c += sprintf(__buff+c, "%02x", dev->cmd_buffer[i]);
     __buff[c] = 0x00;
     fprintf(stderr, "%s\n", __buff);
+    return false;
 }
 
 static BYTE get_lun(SCSI_DEV *dev, BYTE def) {
@@ -741,15 +779,25 @@ static void scsi_command(SCSI_DEV *dev) {
                     dev->cmd_buffer[1] = 0x00;   // media is not removable
                     dev->cmd_buffer[2] = 0x01;   // device complies with SCSI-1 standard
                     dev->cmd_buffer[3] = 0x00;   // response data format scsi 1 standard
-                    dev->cmd_buffer[4] = 31;     // additional length
+                    dev->cmd_buffer[4] = 32;     // additional length
 //                    if(m_inquiry_data.empty()) {
 #ifdef DEBUG_CMD
                         fprintf(stderr, "IDNT tag not found in chd metadata, using default inquiry data\n");
 #endif
-                        // Apple HD SC setup utility needs to see this
-                        strcpy((char *)&dev->cmd_buffer[8], " SEAGATE");
+                    // some specific settings, depending of the emulated machine
+                    if (dev->disc.ncylinders == 1549) { // for a specific CDC WREN IV 94171 disk (for SysV/m68k R3v7)
+                        dev->cmd_buffer[3] = 0x01;      // response data format Common Command Set
+                        dev->cmd_buffer[4] = 31;        // additional length
+                        dev->cmd_buffer[5] = 18;        // CDC reserved
+                        strcpy((char *)&dev->cmd_buffer[8], "CDC     ");
+                        strcpy((char *)&dev->cmd_buffer[16], "94171-9         ");
+                        strcpy((char *)&dev->cmd_buffer[32], "1.00");
+                    } else {                            // for a generic disk, anyway, Apple HD SC setup utility needs to see this
+                                                        //  (for an emulated disc for a mac emulator, see Basilisk II)
+                        strcpy((char *)&dev->cmd_buffer[8], "SEAGATE ");
                         strcpy((char *)&dev->cmd_buffer[16], "ST225N          ");
                         strcpy((char *)&dev->cmd_buffer[32], "1.00");
+                    }
 #ifdef NOUSE
                         dev->cmd_buffer[36] = 0x00; // # of extents high
                         dev->cmd_buffer[37] = 0x08; // # of extents low
@@ -795,6 +843,7 @@ static void scsi_command(SCSI_DEV *dev) {
             }
 
             int page = dev->cmd_buffer[2] & 0x3f;
+            int pc = dev->cmd_buffer[2] >> 6;           // page control (the CDB is overwritten below)
             int size = dev->cmd_buffer[4];
             int pos = 1;
             dev->cmd_buffer[pos++] = 0x00; // medium type
@@ -819,6 +868,7 @@ static void scsi_command(SCSI_DEV *dev) {
 
             bool fail = false;
             for(int p=pmax; p >= pmin; p--) {
+                int pstart = pos;                       // page header of this page
                 switch(p) {
                 case 0x00: // Unit attention parameters page (weird)
                     dev->cmd_buffer[pos++] = 0x80; // PS, page id
@@ -864,8 +914,8 @@ static void scsi_command(SCSI_DEV *dev) {
                 case 0x03:  { // Format parameters page
                     dev->cmd_buffer[pos++] = 0x83; // PS, page id
                     dev->cmd_buffer[pos++] = 0x16; // Page length
-                    dev->cmd_buffer[pos++] = (dev->disc.ncylinders * dev->disc.nheads) >> 8;   // Track/zone
-                    dev->cmd_buffer[pos++] = (dev->disc.ncylinders * dev->disc.nheads) & 0xFF; // Track/zone
+                    dev->cmd_buffer[pos++] = 0x00; // Tracks/zone: 1 = one track per defect zone
+                    dev->cmd_buffer[pos++] = 0x01; // (s69; was cylinders x heads, not a zone size)
                     dev->cmd_buffer[pos++] = 0x00; // Alt sect/zone
                     dev->cmd_buffer[pos++] = 0x00; // Alt sect/zone
                     dev->cmd_buffer[pos++] = 0x00; // Alt track/zone
@@ -877,7 +927,7 @@ static void scsi_command(SCSI_DEV *dev) {
                     dev->cmd_buffer[pos++] = dev->disc.bytes_per_sector >> 8;   // info->sectorbytes >> 8; // Bytes/sector
                     dev->cmd_buffer[pos++] = dev->disc.bytes_per_sector & 0xFF; // info->sectorbytes;      // Bytes/sector
                     dev->cmd_buffer[pos++] = 0x00; // Interleave
-                    dev->cmd_buffer[pos++] = 0x00; // Interleave
+                    dev->cmd_buffer[pos++] = 0x01; // Interleave 1:1 (s69, was 0)
                     dev->cmd_buffer[pos++] = 0x00; // Track skew
                     dev->cmd_buffer[pos++] = 0x00; // Track skew
                     dev->cmd_buffer[pos++] = 0x00; // Cylinder skew
@@ -932,6 +982,29 @@ static void scsi_command(SCSI_DEV *dev) {
                     dev->cmd_buffer[pos++] = 0;
                     break;
 
+                case 0x38: // Seagate / CDC (Wren) vendor cache control page (s69): asked by
+                           // the System V/68 dinit for the m147cdcXX disk types. Layout and
+                           // defaults from the WREN IV 94171 product specification, table
+                           // 14.2.1-27: cache disabled, prefetch threshold FF, maximum prefetch
+                           // 34h; only CE (byte 2 bit 4) is changeable
+                    dev->cmd_buffer[pos++] = 0xb8; // PS, page id
+                    dev->cmd_buffer[pos++] = 0x0e; // page length
+                    if (pc == 1) {                                  // PC = changeable values
+                        dev->cmd_buffer[pos++] = 0x10;              // CE
+                        for (int i = 0; i < 13; i++)
+                            dev->cmd_buffer[pos++] = 0x00;
+                    } else {                                        // current / default / saved
+                        dev->cmd_buffer[pos++] = 0x00; // WIE, CE (cache enable) = 0, cache table size
+                        dev->cmd_buffer[pos++] = 0xff; // prefetch threshold
+                        dev->cmd_buffer[pos++] = 0x34; // maximum prefetch
+                        dev->cmd_buffer[pos++] = 0x00; // maximum prefetch multiplier
+                        dev->cmd_buffer[pos++] = 0x00; // minimum prefetch
+                        dev->cmd_buffer[pos++] = 0x00; // minimum prefetch multiplier
+                        for (int i = 0; i < 8; i++)
+                            dev->cmd_buffer[pos++] = 0x00; // reserved
+                    }
+                    break;
+
                 case 0x30: { // Apple firmware ID page
                     dev->cmd_buffer[pos++] = 0xb0; // cPS, page id
                     dev->cmd_buffer[pos++] = 0x16; // Page length
@@ -966,6 +1039,24 @@ static void scsi_command(SCSI_DEV *dev) {
                         fail = true;
                     }
                     break;
+                }
+                // s69: PC = 1 asks for the changeable-values mask, not the current values
+                // (the 147Bug SCSI firmware senses it before a format and sends MODE SELECT
+                // only for differing changeable fields). Masks of a WREN IV (product
+                // specification tables 14.2.1-23 / -25 / -27); every other field is not changeable.
+                if (pc == 1 && pos > pstart + 2) {
+                    memset(dev->cmd_buffer + pstart + 2, 0, pos - pstart - 2);
+                    BYTE *pg = dev->cmd_buffer + pstart;
+                    if (p == 0x01) {
+                        pg[2] = 0xff;                   // AWRE ARRE TB RC EEC PER DTE DCR
+                        pg[3] = 0xff;                   // retry count
+                    } else if (p == 0x03) {
+                        pg[2] = 0xff; pg[3] = 0xff;     // tracks per zone
+                        pg[5] = 0xff;                   // alternate sectors per zone
+                        pg[8] = 0xff; pg[9] = 0xff;     // alternate tracks per volume
+                    } else if (p == 0x38) {
+                        pg[2] = 0x10;                   // CE (cache enable)
+                    }
                 }
             }
 
@@ -1114,13 +1205,23 @@ static void scsi_command(SCSI_DEV *dev) {
                     }
                 }
             } */
+            // s69: with FMTDATA the initiator sends a defect list in DATA OUT. Only the
+            // 4-byte header is taken (a list after it is not supported: the target would go
+            // to STATUS early); the image itself is left as it is (no data is erased).
+            if (dev->cmd_buffer[1] & 0x10)
+                scsi_data_out(dev, SBUF_MAIN, 4);
             scsi_status_complete(dev, SS_GOOD);
             break;
 
         case SC_MODE_SELECT_6:
 #ifdef DEBUG_CMD
-            fprintf(stderr, "  [SD] dev%d command MODE SELECT\n", dev->id);
+            fprintf(stderr, "  [SD] dev%d command MODE SELECT len=%d\n", dev->id, dev->cmd_buffer[4]);
 #endif
+            // s69: the parameter list (cmd_buffer[4] bytes) is taken in a DATA OUT phase and
+            // ignored. Before, the target went straight to STATUS: the host, which had
+            // programmed a transfer of the list, saw an unexpected phase.
+            if (dev->cmd_buffer[4])
+                scsi_data_out(dev, SBUF_MAIN, dev->cmd_buffer[4]);
             scsi_status_complete(dev, SS_GOOD);
             break;
 
@@ -1330,7 +1431,11 @@ static void _doFSA(SCSI_DEV *dev, bool timeout) {
             return;
         if(!(ctrl & S_ATN)) {
             dev->cmd_size = dev->data_buffer_pos;
-            scsi_message(dev);
+            if (scsi_message(dev)) {                // reply queued in MESSAGE IN
+                dev->state = TARGET_NEXT_CONTROL;
+                _doFSA(dev, false);
+                break;
+            }
             dev->data_buffer_id = SBUF_MAIN;
             dev->data_buffer_pos = 0;
             dev->state = TARGET_WAIT_CMD_BYTE;
@@ -1398,6 +1503,7 @@ typedef struct {
 static const DISK_GEOM disk_geom[] = {
     {  152119296ULL, 256, 63, 1572,  6 },      // 150 MB, 256-byte sectors
     {  304238592ULL, 512, 42, 1572,  9 },      // 300 MB (NetBSD, OS-9)
+    {  342614016ULL, 512, 48, 1549,  9 },      // 330 MB (CDC Wren IV Sys V)
     {  524288000ULL, 512, 32, 3200, 10 },      // 500 MB (OS-9 may use 256-byte sectors: scsi_disk_rbf_sector_size)
     { 1992294400ULL, 512, 32, 7600, 16 },      // 1900 MB
     { 3984588800ULL, 512, 32, 7600, 32 },      // 3800 MB
@@ -1422,12 +1528,12 @@ static bool disk_geometry(SCSI_DISC *g, uint64_t size) {
         return false;
     g->type = 0;
     g->bytes_per_sector = 512;
-    g->nheads = 64;
+    g->nheads = 16;
     g->nsectors = 32;
     g->totalsectors = (DWORD)(size / 512);
-    g->ncylinders = g->totalsectors / (g->nheads * g->nsectors);            // informational (MODE SENSE pages 3 and 4)
-    fprintf(stderr, "[SD] image of %llu bytes: generic geometry, %u blocks of 512 bytes, %u cylinders\n",
-            (unsigned long long)size, g->totalsectors, g->ncylinders);
+    g->ncylinders = g->totalsectors / (16 * 32);            // informational (MODE SENSE pages 3 and 4)
+    fprintf(stderr, "[SD] image of %llu bytes: generic geometry, %u blocks of 512 bytes\n",
+            (unsigned long long)size, g->totalsectors);
     return true;
 }
 
@@ -1584,4 +1690,3 @@ void scsi_disk_reset(SCSI_DISC *disc) {
 
 void scsi_disk_stop(void *controler) {
 }
-

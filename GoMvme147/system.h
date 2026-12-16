@@ -137,6 +137,15 @@ typedef struct {
 
 extern SYSTEM System;
 
+// peripheral time base in cycles per second (serial, pty): freq_eff, else the nominal
+// frequency, else 16 MHz (before the first System_SetTimeBase); freq_eff read once
+static inline uint64_t System_FreqEff(void) {
+    uint64_t f = System.freq_eff;
+    if (f == 0)
+        f = System.freq ? (uint64_t)System.freq : 16000000u;
+    return f;
+}
+
 extern FILE *debugFd;
 
 // system

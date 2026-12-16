@@ -14,6 +14,10 @@
 // #define SCSI_DEBUG_INT
 
 #ifdef SCSI_DEBUG
+// SCSI_DBG traces are off until the first selection of this target (e.g. the hard disk
+// at id 0), so that a long tape load before it does not flood stderr
+#define SCSI_DEBUG_TARGET   0
+static bool do_debug = false;
 #define DEBUG_TIMER
 #define DEBUG_SCSIPROTO
 #define DEBUG_SCSI_PROTO
@@ -1133,6 +1137,12 @@ static void step_run(bool timeout) {
 
     case ARB_ASSERT_SEL << SUB_SHIFT:
         if (timeout) {
+#ifdef SCSI_DEBUG
+            if (!do_debug && (card->regs[DESTINATION_ID] & DESTINATION_ID_DI) == SCSI_DEBUG_TARGET) {
+                do_debug = true;
+                fprintf(stderr, "SCSI_DEBUG: first selection of target %d, traces on\n", SCSI_DEBUG_TARGET);
+            }
+#endif
             bus_scsi_data_write(card->refid, (1 << card->id) | (1 << (card->regs[DESTINATION_ID] & DESTINATION_ID_DI)));
             set_scsi_state_sub(ARB_SET_DEST);
             delay(1);

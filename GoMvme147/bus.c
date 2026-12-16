@@ -284,6 +284,7 @@ void WriteMEM30NOMMU(BYTE *dataPtr, DWORD addr, BYTE s) {
         Fb_Dirty = 1;
         return;
     } else if (addr < 0xFF800000) {     // nothing
+        System.bus = BUS_ERROR;
         if (System.Io.Vme.r.master_addr_mod.b == 0x80) { // no vme access
             if (System.Io.Vme.r.timer_cfg.lbto != 2)
                 System.Io.Vme.r.bus_err_stat.lbto = 1;

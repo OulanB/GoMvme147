@@ -79,6 +79,7 @@ typedef struct {
     BYTE rx_tail;
     BYTE rx_count;
     QWORD rx_next;          // System.cycles at which the next terminal character may arrive
+    QWORD rx_poll;          // next look at the terminal input queue while it is empty
     bool rts_seen;          // RTS asserted at least once since the last reset : its later deassertion
                             // means "receiver not ready" (hardware flow control, stty crtscts)
 
@@ -128,5 +129,6 @@ BYTE Serial_Peek(SERIAL *s, int chan, int reg, bool *valid);   // debugger: read
 
 void Serial_Receive(SERIAL *s, int chan, BYTE data);
 void Serials_Do(void);
+bool Serials_Busy(void);           // a channel is transmitting or receiving (turbo: not idle time)
 
 #endif // SERIAL_H
