@@ -48,3 +48,10 @@ NetBSD 11.1 mvme68k: (infos in Doc and Wiki)
 OS-9/68k: use sdk_v12 files (find them yourself ...) (info in wiki)
 - not very well tested, it boot and can be used on terminals see wiki
 
+System V/68 R3v7 
+- now ok, boot from tape is ok, install on hard drive too
+- network not tested, lack of tape.
+
+Last release:
+- performance update : serial/lance ...
+
