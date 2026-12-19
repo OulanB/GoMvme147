@@ -6,6 +6,7 @@
 //
 
 #include "system.h"
+#include "linux.h"
 #include <strings.h>      // strcasecmp
 
 #include <stdlib.h>
@@ -336,8 +337,9 @@ static int SDLCALL emu_main(void *arg) {
         // $3B00): supervisor PC below $8000, where the NetBSD kernel never executes
         // (tested once per 1 ms slice: no cost in the instruction loop)
         DWORD pc = System.Cpu.PC;
+        // (s80: not once Linux is loaded, its kernel text starts at $2000)
         bool in_bug = ((pc >= 0xFF800000) && (pc < 0xFF840000)) ||
-                      ((pc < 0x8000) && (System.Cpu.SR.sr & 0x2000));
+                      ((pc < 0x8000) && (System.Cpu.SR.sr & 0x2000) && !System.linuxRunning);
         bool want = System.turbo && !in_bug;
         // nominal frequency of the slice: capped while 147Bug runs (see BUG_FREQ_MAX)
         DWORD fnom = System.freq;
@@ -436,6 +438,18 @@ static int SDLCALL emu_main(void *arg) {
 
             int64_t ticks_real = (int64_t)((now - t_ref) / EMU_TICK_NS);
             int64_t err = ticks_real - ticks_done;  // > 0: NetBSD behind real time
+            // s78: guest time ahead of real time by more than 1 ms. Each slice produces at
+            // least one PCC tick (6.25 us), so very short back-to-back slices (mostly STOP,
+            // but io_wait set) pushed the guest clock ahead without limit (Linux idle: 10 s
+            // of `sleep` in 1 s). Wait for real time instead (at most 1 ms per slice).
+            if (err < -(int64_t)(EMU_SLICE_NS / EMU_TICK_NS)) {
+                uint64_t ahead = (uint64_t)(-err) * EMU_TICK_NS;
+                SDL_DelayNS(ahead < EMU_SLICE_NS ? ahead : EMU_SLICE_NS);
+                now = SDL_GetTicksNS();
+                ticks_real = (int64_t)((now - t_ref) / EMU_TICK_NS);
+                err = ticks_real - ticks_done;
+                next = now;
+            }
             if (err > EMU_MAX_ERR_TICKS || err < -EMU_MAX_ERR_TICKS) {
                 t_ref = now;                        // large discontinuity: resynchronise
                 ticks_done = 0;
@@ -581,7 +595,12 @@ static bool nextByte(FILE *fd, BYTE *chr) {
     }
 }
 
+// s82: whole rest of the line after the keyword (spaces kept, trailing ones removed), for
+// the LINUX_CMDLINE line; `param` stops at the first space as before
+static char cfgRest[1024];
+
 static bool readLine(FILE *fd, char *word, char *param) {
+    int r_idx = 0;
     word[0] = 0x00;
     int w_idx = 0;
     param[0] = 0x00;
@@ -607,6 +626,9 @@ static bool readLine(FILE *fd, char *word, char *param) {
         }
         if (byte == 9) byte = 32;
         if (byte == 13) byte = 10;
+        if (!comment && !inword && (byte != 10) && ((r_idx > 0) || (byte != 32)) &&
+            (r_idx < (int)sizeof(cfgRest) - 1))
+            cfgRest[r_idx++] = byte;                // rest of the line (LINUX_CMDLINE)
         if (byte != 32) isspace = false;
         switch (byte) {
             case 10:
@@ -655,6 +677,8 @@ static bool readLine(FILE *fd, char *word, char *param) {
     } while (!finish);
     word[w_idx++] = 0x00;
     param[p_idx++] = 0x00;
+    while ((r_idx > 0) && (cfgRest[r_idx - 1] == ' ')) r_idx--;
+    cfgRest[r_idx] = 0x00;
     return res;
 }
 
@@ -671,6 +695,7 @@ void System_TraceConfig(void) {
     snprintf(System.romFile[1], sizeof(System.romFile[1]), "%s", TRACE_ROM_BANK2);
 #endif
     System.rtcBase = 0;                             // year base 1968, as for the reference
+    System.linuxBoot = false;                       // 147Bug boots (the reference)
     System.fbWidth = 0;                             // no framebuffer
     for (int i = 0; i < 7; i++)
         System.scsiMmap[i] = false;                 // disks in RAM: the images are never written
@@ -693,6 +718,7 @@ void System_TraceConfig(void) {
 bool loadSystemConfig(char *name) {
     char xname[1024];
     FILE *fd = fopen(expandPathOr(name, xname), "rt");
+    System.pasteRate = 100;                         // no PASTE_RATE line (or no file): 100 characters/s
     if (fd) {
         System.romFile[0][0] = 0;                   // no ROM_BANKx line: empty bank
         System.romFile[1][0] = 0;
@@ -701,6 +727,7 @@ bool loadSystemConfig(char *name) {
         for (int i = 0; i < 7; i++)
             System.scsiMmap[i] = false;             // no SCSIMODE line: RAM copies
         Net_ConfigDefaults();                       // no NET_xxx line: net.h defaults
+        Linux_ConfigDefaults();                     // no LINUX_xxx line: build_options.h defaults
         static char lunPath[7][1024];               // LUNn lines: images loaded after the whole file is read
         bool lunSeen[7] = { false };                // (SCSIMODE may come after them)
         char word[1024];
@@ -727,9 +754,23 @@ bool loadSystemConfig(char *name) {
                     snprintf(System.dumpConsole, sizeof(System.dumpConsole), "%s", param);
                 } else if (strcmp("FRAMEBUFFER", word) == 0) {  // none or WxHxD
                     Fb_ParseConfig(param);
-                } else if (strcmp("RTC_BASE", word) == 0) {    // MK48T02 year base: 1968 (NetBSD) or 1900 (OS-9)
+                } else if (strcmp("RTC_BASE", word) == 0) {    // MK48T02 year base: 1968 (NetBSD), 1970 (Linux), 1900 (OS-9)
                     int b = atoi(param);
-                    System.rtcBase = (b == 1900) ? 1900 : 0;
+                    if (b >= 1900 && b <= 2099) System.rtcBase = (b == 1968) ? 0 : b;
+                    else fprintf(stderr, "RTC_BASE %s ignored (1900..2099)\n", param);
+                } else if (strcmp("LINUX_BOOT", word) == 0) {  // s82: Linux at every reset, no 147Bug
+                    System.linuxBoot = atoi(param) ? true : false;
+                } else if (strcmp("LINUX_KERNEL", word) == 0) {
+                    snprintf(System.linuxKernel, sizeof(System.linuxKernel), "%s", param);
+                } else if (strcmp("LINUX_INITRD", word) == 0) {  // none: no initrd
+                    snprintf(System.linuxInitrd, sizeof(System.linuxInitrd), "%s",
+                             strcasecmp(param, "none") ? param : "");
+                } else if (strcmp("LINUX_CMDLINE", word) == 0) { // the whole rest of the line
+                    snprintf(System.linuxCmdline, sizeof(System.linuxCmdline), "%s", cfgRest);
+                } else if (strcmp("LINUX_MEM_MAX", word) == 0) { // MB, 0 = all the RAM (3 GB max)
+                    System.linuxMemMax = (DWORD)strtoul(param, NULL, 10);
+                } else if (strcmp("PASTE_RATE", word) == 0) {  // s83: characters/s, 0 = unlimited
+                    System.pasteRate = (DWORD)strtoul(param, NULL, 10);
                 } else if (Net_ConfigLine(word, param)) {     // NET_SLIRP_DHCP, NET_SLIRP_HOSTNAME, NET_HOSTFWD_TCP/_UDP
                 } else if ((strcmp("ROM_BANK1", word) == 0) || (strcmp("ROM_BANK2", word) == 0)) {
                     int b = word[8] - '1';                     // ROM image file (at most 2 MB)
@@ -878,8 +919,23 @@ bool saveSystemConfig(char *name) {
 
         Net_ConfigSave(fd);
 
-        fprintf(fd, "# MK48T02 year base: 1968 (NetBSD/mvme68k) or 1900 (OS-9)\n");
+        fprintf(fd, "# MK48T02 year base: 1968 (NetBSD/mvme68k), 1970 (Linux), 1900 (OS-9), or any year\n");
         fprintf(fd, "RTC_BASE %d\n", System.rtcBase ? System.rtcBase : 1968);
+
+        fprintf(fd, "# Linux loader: LINUX_BOOT 1 = Linux at every reset without 147Bug; kernel = vmlinux\n");
+        fprintf(fd, "# (uncompressed ELF); initrd or none; LINUX_CMDLINE takes the rest of the line;\n");
+        fprintf(fd, "# LINUX_MEM_MAX in MB, 0 = all the RAM (capped at 3 GB)\n");
+        fprintf(fd, "LINUX_BOOT %d\n", System.linuxBoot ? 1 : 0);
+        if (System.linuxKernel[0])
+            fprintf(fd, "LINUX_KERNEL %s\n", System.linuxKernel);
+        fprintf(fd, "LINUX_INITRD %s\n", System.linuxInitrd[0] ? System.linuxInitrd : "none");
+        if (System.linuxCmdline[0])
+            fprintf(fd, "LINUX_CMDLINE %s\n", System.linuxCmdline);
+        fprintf(fd, "LINUX_MEM_MAX %u\n", (unsigned)System.linuxMemMax);
+
+        fprintf(fd, "# Framebuffer paste (Ctrl+Shift+V) in characters per second, 0 = unlimited\n");
+        fprintf(fd, "# (X11: keep it below what the X client consumes, or the X server swallows the memory)\n");
+        fprintf(fd, "PASTE_RATE %u\n", (unsigned)System.pasteRate);
 
         fprintf(fd, "# FPU model : 68881 or 68882 (FSAVE frame sizes)\n");
         fprintf(fd, "FPU %d\n", System.is68882 ? 68882 : 68881);
@@ -945,11 +1001,17 @@ bool saveSystemConfig(char *name) {
 }
 
 void System_Reset(void) {
+    System.linuxRunning = false;
     Fb_Reset();
     Cpu30_Reset();
     Lance_Reset();
     Scsi_Reset();
-    
+#ifndef TRACE_MODE
+    if (System.linuxBoot || System.linuxBootOnce) { // s80 / s82: Linux at reset, without 147Bug
+        System.linuxBootOnce = false;
+        Linux_DirectBoot();
+    }
+#endif
 }
 
 // full reset from the UI (RESET, memory size, FPU, Load Config): to be called with

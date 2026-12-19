@@ -1,0 +1,12 @@
+From: GoMvme147
+Subject: [PATCH 2/2] serial: allow pmac_zilog on the MVME147
+
+---
+--- a/drivers/tty/serial/Kconfig
++++ b/drivers/tty/serial/Kconfig
+@@ -1,4 +1,4 @@
+ config SERIAL_PMACZILOG
+ 	tristate "Mac or PowerMac z85c30 ESCC support"
+-	depends on (M68K && MAC) || PPC_PMAC
++	depends on (M68K && (MAC || MVME147)) || PPC_PMAC
+ 	select SERIAL_CORE

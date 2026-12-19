@@ -1,0 +1,7 @@
+make mvme147_defconfig
+./scripts/config -e EARLY_PRINTK -e BLK_DEV_INITRD -e DEVTMPFS -e DEVTMPFS_MOUNT \
+                 -e MVME147_SCSI -e MVME147_NET -e BLK_DEV_SD -e EXT4_FS -e UNIX98_PTYS \
+                 -e VT -e VT_CONSOLE -e FB -e FB_SIMPLE -e FRAMEBUFFER_CONSOLE \
+                 -e FONTS -e FONT_8x16 -e INPUT -e INPUT_EVDEV -e INPUT_MOUSEDEV \
+                 -e SERIAL_PMACZILOG -e SERIAL_PMACZILOG_TTYS -e SERIAL_PMACZILOG_CONSOLE
+make olddefconfig

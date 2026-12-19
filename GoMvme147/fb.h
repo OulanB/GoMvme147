@@ -10,7 +10,7 @@
 //    to 147Bug (System.ramMax and the BRAM sizes are unchanged).
 //  - EMFB registers at FFFE8000 (64 bytes), EMKM registers at FFFE9000 (32 bytes),
 //    only decoded when the framebuffer is enabled (FRAMEBUFFER line), bus error otherwise.
-//  - SDL window shown / hidden with CTRL F11.
+//  - SDL window shown / hidden with F11.
 //
 //  Created by Olivier De Smet & Claude
 //
@@ -37,5 +37,7 @@ void Fb_IoWrite(BYTE *dataPtr, DWORD addr, BYTE s);     // dataPtr[0] = least si
 void Fb_Toggle(void);                           // F11: window shown / hidden (main thread)
 bool Fb_Event(void *ev);                        // SDL event of the framebuffer window: handled, true
 void Fb_Draw(void);                             // main loop (main thread): about 30 Hz, converted when dirty
+bool Fb_PasteStatus(int *done, int *total);     // s83: paste in progress, done / total in bytes (main thread)
+void Fb_PasteCancel(void);                      // s83: stops the paste in progress (main thread)
 
 #endif /* FB_H */

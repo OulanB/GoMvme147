@@ -1192,7 +1192,10 @@ static bool scc_busy = false;               // a channel was transmitting or rec
 
 // emulation thread: is a serial channel transmitting or receiving? (turbo: not idle time,
 // see system.c). Receiving: a character in the FIFO or one arriving (s73: a paste into vi
-// at nominal speed lost characters in the guest).
+// at nominal speed lost characters in the guest). s78: an unread FIFO counts only when the
+// receive interrupt is enabled (WR1 mode != 00): a guest that never reads the channel
+// (Linux has no SCC tty driver, 147Bug polls) kept turbo "busy" forever with one stray
+// character, the slices ran back to back and the guest clock ran ~10x too fast.
 bool Serials_Busy(void)
 {
     return scc_busy;
@@ -1215,7 +1218,9 @@ void Serials_Do(void)
             changed |= scc_service_tx(&ser->r[chan], now, &next);
             changed |= scc_service_rx(&ser->r[chan], now, poll, &next);
             const Z8530 *ch = &ser->r[chan];
-            busy |= ch->tx_shift_busy || ch->tx_full || (ch->rx_count != 0) || (now < ch->rx_next);
+            bool rx_ie = (ch->w[SCC_WR1] & SCC_WR1_RX_MODE_MASK) != 0;
+            busy |= ch->tx_shift_busy || ch->tx_full || (rx_ie && ch->rx_count != 0) ||
+                    (now < ch->rx_next);
         }
         if (changed)
             scc_update_irq(ser);

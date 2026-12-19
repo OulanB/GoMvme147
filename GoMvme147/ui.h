@@ -46,12 +46,23 @@ typedef struct {
 
     // firmware
     char romFile[2][1024];      // ROM_BANK1 / ROM_BANK2 ("" = empty bank)
-    int  rtc1900;               // RTC_BASE: 0 = 1968 (NetBSD), 1 = 1900 (OS-9)
+    int  rtcBase;               // RTC_BASE: 0 = 1968 (NetBSD), 1970 (Linux), 1900 (OS-9), other year
     int  syncTime;              // CLOCK
 
     // debugger
     char symFile[1024];         // SYMBOLS ("" = none)
     char dumpFile[1024];        // DUMP_CONSOLE ("" = none)
+
+    // Linux loader (s82: LINUX_BOOT, LINUX_KERNEL, LINUX_INITRD, LINUX_CMDLINE, LINUX_MEM_MAX)
+    int  linuxBoot;             // checkbox: Linux at every reset, without 147Bug
+    bool linuxBootNow;          // "Boot now": reset + Linux on exit
+    int  linuxMemMax;           // MB, 0 = all the RAM (3 GB max)
+    char linuxKernel[1024];
+    char linuxInitrd[1024];
+    char linuxCmdline[256];
+
+    // keyboard (s83: PASTE_RATE)
+    int  pasteRate;             // characters/s, 0 = unlimited
 
     // network (NET_SLIRP_HOSTNAME, NET_HOSTFWD_TCP / _UDP: applied at the next start)
     char netHost[33];
@@ -71,7 +82,8 @@ typedef struct {
 
 extern UI_CONF ui;
 
-void OpenDialogLoad(int what);  // 0..6: image of a lun, 7: configuration, 8/9: ROM bank 1/2, 10: symbols
+void OpenDialogLoad(int what);  // 0..6: image of a lun, 7: configuration, 8/9: ROM bank 1/2, 10: symbols,
+                                // 12/13: Linux kernel / initrd
 void OpenDialogSave(int what);  // 1: configuration, 2: console dump
 
 void ui_init(SDL_Window *window, SDL_Renderer *renderer);
@@ -85,6 +97,7 @@ bool ui_leave(void);            // applies the settings; then System.turbo = ui.
 void ui_load_disk(int lun, const char *path);
 bool ui_load_config(const char *path);
 bool ui_save_config(const char *path);
-void ui_set_path(int what, const char *path);  // ROM bank (8, 9), symbols (10) or console dump (11) chosen in a dialog
+void ui_set_path(int what, const char *path);  // ROM bank (8, 9), symbols (10), console dump (11),
+                                                // Linux kernel (12) or initrd (13) chosen in a dialog
 
 #endif

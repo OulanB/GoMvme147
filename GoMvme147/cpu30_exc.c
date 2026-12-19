@@ -49,6 +49,7 @@ WORD sr_copy;
     DWORD ssp;
     BYTE reg;
     bool rerun = true;
+    DWORD nextPC = 0;
 rte_again:
     ssp = cpu->R[15].l;                     // save ssp to restore later if problem
     POPW(sr_copy);                                      // +$00    pop sr copy
@@ -153,7 +154,7 @@ rte_again:
             POPL(ldata);                                // +$18 pop data output buffer
             if (System.bus != BUS_OK) goto error20;
             INC4SP;
-            POPL(ldata);                                // +$1C pop internal registers
+            POPL(nextPC);                               // +$1C internal: next PC (s76)
             if (System.bus != BUS_OK) goto error20;
             INC4SP;
             POPL(ldata);                                // +$20 pop internal registers
@@ -192,6 +193,9 @@ rte_again:
 #endif
             } else {
                 rerun = false;
+                // no rerun: resume after the instruction, as before s76 (+$02 held the next
+                // PC), unless the handler changed +$02
+                if (cpu->PC == ldata) cpu->PC = nextPC;
 /*                fprintf(stderr, "68020 : RTE format 11 with do not rerun bus cycle set ");
                 fprintf(stderr, "%08X -> %08X : ssw : %04X A0:%08X\n", ldata, cpu->PC, ssw, cpu->R[8].l);
                 Cpu30_Disassemble(ldata, ssw & 7, __buf, true);
@@ -527,7 +531,7 @@ make_stack:
             if (System.bus != BUS_OK) { cpu->state = HALT; return; }
             DEC4SP; PUSHL(info);                                // +$20 stack internal registers
             if (System.bus != BUS_OK) { cpu->state = HALT; return; }
-            DEC4SP; PUSHL(info);                                // +$1C stack internal registers
+            DEC4SP; PUSHL(cpu->PC);                             // +$1C internal: next PC (RTE without rerun)
             if (System.bus != BUS_OK) { cpu->state = HALT; return; }
             DEC4SP; PUSHL(info);                                // +$18 stack data output buffer
             if (System.bus != BUS_OK) { cpu->state = HALT; return; }
@@ -551,7 +555,12 @@ make_stack:
     DEC2SP; PUSHW(data);                                        // +$06 stack format & offset
     // System.dcycles += 2;
     if (System.bus != BUS_OK) goto exception_vect;
-    DEC4SP; PUSHL(cpu->PC);                                    // +$02 stack PC
+    // Format B (fault in the middle of an instruction): the PC at +$02 is the address of the
+    // faulted instruction, as on a real 68030. Linux looks it up in its exception table
+    // (copy_from_user: the fixup entry is on the MOVES); with the next PC there, a fault in
+    // an atomic user copy (page faults disabled) was a kernel Oops (s76).
+    info = (format == 11) ? cpu->savedPC : cpu->PC;
+    DEC4SP; PUSHL(info);                                       // +$02 stack PC
     // System.dcycles += 3;
     if (System.bus != BUS_OK) goto exception_vect;
     DEC2SP; PUSHW(sr_copy);                                     // +$00 stack saved SR
@@ -570,4 +579,3 @@ make_stack:
     // System.dcycles += 3;
     if (System.bus != BUS_OK) goto exception_vect;
 }
-

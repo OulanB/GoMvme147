@@ -831,11 +831,17 @@ static void scsi_command(SCSI_DEV *dev) {
                 break;
             }
 
-        case SC_MODE_SENSE_6: {
+        case SC_MODE_SENSE_6:
+        case SC_MODE_SENSE_10: {
+            // s77: MODE SENSE(10) shares the pages of MODE SENSE(6); only the header differs
+            // (2-byte mode data length, 2 reserved bytes, 2-byte block descriptor length) and
+            // the allocation length (CDB bytes 7-8). Linux sd tries the 10-byte form first.
+            bool ms10 = (dev->cmd_buffer[0] == SC_MODE_SENSE_10);
             int lun = get_lun(dev, dev->cmd_buffer[1] >> 5);
 #ifdef DEBUG_CMD
-            fprintf(stderr, "  [SD] dev%d command MODE SENSE 6 lun=%d page=%02x alloc=%02x link=%02x\n", dev->id,
-                lun, dev->cmd_buffer[2] & 0x3f, dev->cmd_buffer[4], dev->cmd_buffer[5]);
+            fprintf(stderr, "  [SD] dev%d command MODE SENSE %d lun=%d page=%02x alloc=%d\n", dev->id,
+                ms10 ? 10 : 6, lun, dev->cmd_buffer[2] & 0x3f,
+                ms10 ? ((dev->cmd_buffer[7] << 8) | dev->cmd_buffer[8]) : dev->cmd_buffer[4]);
 #endif
             if (lun) {
                 bad_lun(dev);
@@ -844,10 +850,15 @@ static void scsi_command(SCSI_DEV *dev) {
 
             int page = dev->cmd_buffer[2] & 0x3f;
             int pc = dev->cmd_buffer[2] >> 6;           // page control (the CDB is overwritten below)
-            int size = dev->cmd_buffer[4];
-            int pos = 1;
+            int size = ms10 ? ((dev->cmd_buffer[7] << 8) | dev->cmd_buffer[8]) : dev->cmd_buffer[4];
+            int pos = ms10 ? 2 : 1;                     // after the mode data length
             dev->cmd_buffer[pos++] = 0x00; // medium type
             dev->cmd_buffer[pos++] = 0x00; // WP, cache
+            if (ms10) {
+                dev->cmd_buffer[pos++] = 0x00; // reserved (LONGLBA = 0)
+                dev->cmd_buffer[pos++] = 0x00; // reserved
+                dev->cmd_buffer[pos++] = 0x00; // block descriptor length (msb)
+            }
 
 //            hard_disk_info *info = hard_disk_get_info(harddisk);
 //            uint32_t dsize = info->cylinders * info->heads * info->sectors - 1;
@@ -982,6 +993,16 @@ static void scsi_command(SCSI_DEV *dev) {
                     dev->cmd_buffer[pos++] = 0;
                     break;
 
+                case 0x0a: // control mode page (s77): asked by Linux sd (MODE SENSE 10) for the
+                           // ATO bit; all fields 0. Only when asked by number: the 3Fh sweep
+                           // (147Bug, NetBSD, SysV/68) stays as before
+                    if (page == 0x3f) break;
+                    dev->cmd_buffer[pos++] = 0x0a; // !PS, page id
+                    dev->cmd_buffer[pos++] = 0x0a; // page length
+                    for (int i = 0; i < 10; i++)
+                        dev->cmd_buffer[pos++] = 0x00; // RLEC, QErr, DQue, EECA, ATO, holdoffs: 0
+                    break;
+
                 case 0x38: // Seagate / CDC (Wren) vendor cache control page (s69): asked by
                            // the System V/68 dinit for the m147cdcXX disk types. Layout and
                            // defaults from the WREN IV 94171 product specification, table
@@ -1061,7 +1082,12 @@ static void scsi_command(SCSI_DEV *dev) {
             }
 
             if (!fail) {
-                dev->cmd_buffer[0] = pos;
+                if (ms10) {                             // length of the data that follows the field
+                    dev->cmd_buffer[0] = (BYTE)((pos - 2) >> 8);
+                    dev->cmd_buffer[1] = (BYTE)(pos - 2);
+                } else {
+                    dev->cmd_buffer[0] = pos;           // (one more than the SCSI definition, kept as is)
+                }
                 if (pos > size)
                     pos = size;
 
@@ -1224,6 +1250,18 @@ static void scsi_command(SCSI_DEV *dev) {
                 scsi_data_out(dev, SBUF_MAIN, dev->cmd_buffer[4]);
             scsi_status_complete(dev, SS_GOOD);
             break;
+
+        case SC_MODE_SELECT_10: {                       // s77: same, list length in CDB bytes 7-8
+            int len = (dev->cmd_buffer[7] << 8) | dev->cmd_buffer[8];
+#ifdef DEBUG_CMD
+            fprintf(stderr, "  [SD] dev%d command MODE SELECT 10 len=%d\n", dev->id, len);
+#endif
+            if (len > (int)sizeof(dev->cmd_buffer)) len = sizeof(dev->cmd_buffer);
+            if (len)
+                scsi_data_out(dev, SBUF_MAIN, len);
+            scsi_status_complete(dev, SS_GOOD);
+            break;
+        }
 
         case SC_VERIFY:
 #ifdef DEBUG_CMD

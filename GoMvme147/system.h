@@ -59,6 +59,7 @@
 
 typedef struct {
     BYTE        CpuId;                          // only for debugger
+//    BYTE        MmuId;
 
     MC680x0     saveCpu;
     MC680x0     Cpu;
@@ -66,6 +67,9 @@ typedef struct {
     BYTE        is68881;                        // FPU present (68881 or 68882)
     BYTE        is68882;                        // model: 68882 (FSAVE frames 0x38/0xD4) otherwise 68881 (0x18/0xB4)
     MC68881     Fpu;                            // mc 68881 fpu
+
+//    bool        is68851;                        // mc68851 present ?
+//    MC68851     Pmmu;                           // mc 68851 mmu
 
     bool        syncTime;
 
@@ -77,6 +81,16 @@ typedef struct {
     // framebuffer (FRAMEBUFFER line, fb.c): VRAM in System.ram right after the RAM,
     // invisible to 147Bug (ramMax unchanged)
     bool        fbEnabled;                      // framebuffer present (EMFB / EMKM registers decoded)
+    bool        linuxRunning;                   // s80: Linux staged or booted (linux.c): supervisor code
+                                                // below $8000 is the kernel, not 147Bug (turbo, BUG_FREQ_MAX)
+    // Linux loader (s82, configuration lines LINUX_xxx; defaults in build_options.h)
+    bool        linuxBoot;                      // LINUX_BOOT 1: Linux at every reset, without 147Bug
+    bool        linuxBootOnce;                  // UI "Boot now": Linux at the next reset only
+    DWORD       linuxMemMax;                    // LINUX_MEM_MAX, MB (0: all the RAM, capped at 3 GB)
+    char        linuxKernel[1024];              // LINUX_KERNEL: vmlinux (uncompressed ELF)
+    char        linuxInitrd[1024];              // LINUX_INITRD ("" = none)
+    char        linuxCmdline[256];              // LINUX_CMDLINE (rest of the line, spaces allowed)
+    DWORD       pasteRate;                      // s83: PASTE_RATE, framebuffer paste in characters/s, 0 = unlimited
     WORD        fbWidth;                        // requested size (0 = none), kept even if disabled
     WORD        fbHeight;
     BYTE        fbDepth;                        // bits per pixel: 8, 16 or 32
@@ -125,7 +139,7 @@ typedef struct {
     char        romFile[2][1024];               // ROM_BANK1 / ROM_BANK2 lines (as written, "" = empty bank)
     BYTE        *rom[2];                        // 2 MB bank buffers (bus.c), NULL = empty bank (reads FF)
     bool        sysreset_req;                   // VMEchip SRESET written: board reset after the slice
-    int         rtcBase;                        // MK48T02 year base: 0 (= 1968, NetBSD) or 1900 (OS-9), RTC_BASE line
+    int         rtcBase;                        // MK48T02 year base, RTC_BASE line: 0 (= 1968, NetBSD), 1970 (Linux), 1900 (OS-9)...
     bool        cfgRuntime;                     // loadSystemConfig while running (UI Load Config)
     char        scsiNextPath[7][1024];          // image of a lun whose type changes (taken into account at restart)
     bool        scsiMmap[7];                    // SCSIMODE: image of the disk / CD-ROM mapped on its file (applied

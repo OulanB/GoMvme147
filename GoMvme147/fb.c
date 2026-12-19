@@ -103,7 +103,7 @@ static bool cursorHidden = false;               // host cursor hidden while over
 static float accX, accY;                        // fractional parts of the relative moves
 static float wheelX, wheelY;                    // fractional wheel steps (trackpads)
 static bool pressed[256];                       // Linux key codes sent as pressed
-static char title[128];
+static char title[192];
 
 //
 // configuration
@@ -384,22 +384,64 @@ static WORD char_to_linux(Uint32 cp, bool *shift, bool *altgr) {
     return 0;
 }
 
-static void paste_clipboard(void) {
-    char *text = SDL_GetClipboardText();
-    if (text == NULL) return;
-    keys_release_all();                         // Ctrl and Shift of Ctrl+Shift+V released in the guest
-    int n = 0, skipped = 0;
-    for (const char *p = text; *p; ) {
-        Uint32 cp = utf8_next(&p);
+// Paste (Ctrl+Shift+V), s79: fed progressively. Each main loop pass (Fb_Draw) pushes as
+// many characters as the event FIFO takes (2 to 6 events each, FIFO_KEEP kept free), the
+// guest drains it at its polling rate (em68030input: up to 255 events per 10 ms). Before
+// s79 the whole text was pushed at once and cut at about 1600 characters (FIFO full).
+// Ctrl+Shift+V again during a paste cancels it.
+// s83: at most System.pasteRate characters per second of GUEST time (PASTE_RATE, 0 = unlimited),
+// measured in CPU cycles (System.cycles / System_FreqEff()), so that the guest sees the same
+// rate whatever the host speed, turbo or not. Under X11
+// the X server queues the key events for a slow client (xterm: about 400 characters/s) with
+// no limit: an unlimited 60000 characters paste filled the memory and the swap (X killed).
+static void set_title(void);                     // s83: shows the paste progress
+static int         pastePct = -1;               // percentage in the title (-1: none)
+static char       *pasteText = NULL;            // SDL clipboard copy, freed at the end
+static const char *pastePos;                    // next character
+static int         pasteN, pasteSkipped, pasteLen;
+static double      pasteCredit;                 // characters allowed now (token bucket)
+static uint64_t    pasteCyc;                    // System.cycles at the last credit update
+
+static void paste_end(bool cancelled) {
+    if (pasteText == NULL) return;
+    if (cancelled)
+        fprintf(stderr, "Framebuffer: paste cancelled after %d characters\n", pasteN);
+    if (pasteSkipped)
+        fprintf(stderr, "Framebuffer: paste, %d character(s) without a key in the host layout skipped\n", pasteSkipped);
+    SDL_free(pasteText);
+    pasteText = NULL;
+    pastePct = -1;
+    set_title();                                // progress removed from the title
+}
+
+// main thread: push the next characters while the FIFO has room
+static void paste_pump(void) {
+    if (pasteText == NULL) return;
+    DWORD rate = System.pasteRate;
+    if (rate) {
+        uint64_t now = System.cycles;           // emulation thread counter (aligned 64-bit read)
+        if (now > pasteCyc)
+            pasteCredit += (double)(now - pasteCyc) * rate / (double)System_FreqEff();
+        pasteCyc = now;
+        double burst = rate / 10.0 + 1.0;       // at most 100 ms of guest time at once
+        if (pasteCredit > burst) pasteCredit = burst;
+    }
+    int pct = pasteLen ? (int)((long long)(pastePos - pasteText) * 100 / pasteLen) : 100;
+    if (pct != pastePct) {                      // title updated only when the percentage changes
+        pastePct = pct;
+        set_title();
+    }
+    while (*pastePos) {
+        if (FIFO_SIZE - fifo_count() < 6 + FIFO_KEEP)
+            return;                             // full: next pass
+        if (rate && pasteCredit < 1.0)
+            return;                             // rate reached: next pass
+        Uint32 cp = utf8_next(&pastePos);
         bool shift, altgr;
         WORD k = char_to_linux(cp, &shift, &altgr);
         if (k == 0) {
-            if (cp >= 0x20) skipped++;
+            if (cp >= 0x20) pasteSkipped++;
             continue;
-        }
-        if (FIFO_SIZE - fifo_count() < 6 + FIFO_KEEP) {
-            fprintf(stderr, "Framebuffer: paste truncated after %d characters (event FIFO full)\n", n);
-            break;
         }
         if (altgr) key_send(100, true);         // right Alt
         if (shift) key_send(42, true);          // left Shift
@@ -407,11 +449,38 @@ static void paste_clipboard(void) {
         key_send(k, false);
         if (shift) key_send(42, false);
         if (altgr) key_send(100, false);
-        n++;
+        pasteN++;
+        pasteCredit -= 1.0;
     }
-    if (skipped)
-        fprintf(stderr, "Framebuffer: paste, %d character(s) without a key in the host layout skipped\n", skipped);
-    SDL_free(text);
+    paste_end(false);
+}
+
+static void paste_clipboard(void) {
+    if (pasteText != NULL) {                    // second Ctrl+Shift+V: cancel
+        paste_end(true);
+        return;
+    }
+    char *text = SDL_GetClipboardText();
+    if (text == NULL) return;
+    keys_release_all();                         // Ctrl and Shift of Ctrl+Shift+V released in the guest
+    pasteText = text;
+    pastePos = text;
+    pasteN = pasteSkipped = 0;
+    pasteLen = (int)strlen(text);
+    pasteCredit = 1.0;
+    pasteCyc = System.cycles;
+    paste_pump();
+}
+
+bool Fb_PasteStatus(int *done, int *total) {
+    if (pasteText == NULL) return false;
+    *done = (int)(pastePos - pasteText);
+    *total = pasteLen;
+    return true;
+}
+
+void Fb_PasteCancel(void) {
+    paste_end(true);
 }
 
 // host cursor hidden while it is over the framebuffer window (the guest draws its own)
@@ -423,8 +492,16 @@ static void host_cursor(bool show) {
 }
 
 static void set_title(void) {
-    snprintf(title, sizeof(title), "Mvme147 Framebuffer %ux%ux%u%s", System.fbWidth, System.fbHeight,
-             System.fbDepth, grab ? " - mouse grabbed (Ctrl+Alt+G to release)" : "");
+    char paste[80] = "";
+    if (pasteText != NULL && pastePct >= 0) {
+        if (System.pasteRate)
+            snprintf(paste, sizeof(paste), " - paste %d %% at %u/s (Ctrl+Shift+V cancels)",
+                     pastePct, (unsigned)System.pasteRate);
+        else
+            snprintf(paste, sizeof(paste), " - paste %d %% (Ctrl+Shift+V cancels)", pastePct);
+    }
+    snprintf(title, sizeof(title), "Mvme147 Framebuffer %ux%ux%u%s%s", System.fbWidth, System.fbHeight,
+             System.fbDepth, grab ? " - mouse grabbed (Ctrl+Alt+G to release)" : "", paste);
     if (win) SDL_SetWindowTitle(win, title);
 }
 
@@ -511,7 +588,7 @@ bool Fb_Event(void *ev) {
             break;
         case SDL_EVENT_KEY_DOWN: {
             SDL_Keymod m = e->key.mod;
-            if ((m & SDL_KMOD_CTRL) && ((e->key.key == SDLK_F10) || (e->key.key == SDLK_F11) || (e->key.key == SDLK_F12))) {
+            if ((e->key.key == SDLK_F10) || (e->key.key == SDLK_F11) || (e->key.key == SDLK_F12)) {
                 if (e->key.repeat) break;
                 if (e->key.key == SDLK_F10) Dbg_Toggle();
                 else if (e->key.key == SDLK_F11) Fb_Toggle();
@@ -654,6 +731,10 @@ static void convert(BYTE *dst, int pitch) {
 
 void Fb_Draw(void) {
     static Uint64 next = 0;
+    if (!System.fbEnabled || win == NULL)
+        paste_end(pasteText != NULL);           // no window any more: drop the rest
+    else
+        paste_pump();                           // s79: paste in progress
     if (win == NULL)
         return;
     if (!System.fbEnabled) {                    // disabled by a restart (UI, Load Config)

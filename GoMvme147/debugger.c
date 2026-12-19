@@ -6,7 +6,7 @@
 //
 //  68030 debugger, step D1 (see debugger.h).
 //
-//  Window (CTRL F10 from either window): text grid drawn with the glyph atlas of the terminals,
+//  Window (F10 from either window): text grid drawn with the glyph atlas of the terminals,
 //  in green. Panes: status, registers (CPU, MMU, FPU), disassembly (follows PC unless 'd addr'),
 //  memory (follows A7 unless 'm addr'), message line, command line.
 //
@@ -37,6 +37,8 @@
 //    mmu [atc | addr [fc] [w]]  TC, CRP, SRP, TT0/1, MMUSR decoded, and the table walk of PC
 //                      (or of addr, fc 0-7, w = write access) without side effect, or the ATC
 //    fpu               FPCR / FPSR decoded, FP0-FP7 raw, class and exact value (20 digits)
+//    linux [go]        at the 147-Bug> prompt: kernel, bootinfo, initrd and relay
+//                      written to RAM, then "G <relay>" to type at the prompt; go: jump to it now
 //
 //  Symbols (D4): global symbols of the "Linker script and memory map" part of the map file
 //  ("0xADDR  name" lines) and the .text sections ("file.o"), used for supervisor code only
@@ -53,6 +55,7 @@
 #include "system.h"
 #include "debugger.h"
 #include "mmu30.h"
+#include "linux.h"
 
 #include <string.h>
 #include <stdarg.h>
@@ -1627,6 +1630,7 @@ static void draw_help(void) {
         "io [pcc|vme|scc0|scc1|scsi|lance|rtc|bram]  I/O registers (ghost read)  io: back",
         "mmu [atc | addr [fc] [w]]  MMU registers + table walk (PC, or addr) / ATC entries  d: back",
         "fpu               FPCR / FPSR decoded, FP0-FP7 raw and exact extended value      d: back",
+        "linux [go]        at the 147-Bug> prompt: load Linux in RAM, shows the G to type; go: run it",
         "numbers in hex ($, 0x); registers d0-d7 a0-a7 sp pc usp isp msp vbr; + - without spaces: pc-2 a2+d1",
         "keys: F5 stop/go  F7 trace  F8 proceed  F10 close  Up/Down history  PgUp/PgDn memory",
     };
@@ -2111,6 +2115,17 @@ static void dbg_command(char *cmd) {
             else { set_msg(C_RED, "mmu addr [fc 0-7] [w]"); return; }
         }
         mmu_atc = false; mmu_follow = false; mmu_la = v; mmu_fc = fc; mmu_write = w;
+    } else if (!strcmp(tok[0], "linux")) {
+        if (!need_stopped()) return;
+        bool go = (n > 1 && !strcmp(tok[1], "go"));
+        DWORD relay;
+        char m[COLS * 2];
+        if (!Linux_Stage(&relay, m, sizeof(m))) { set_msg(C_RED, "%s", m); return; }
+        if (go) {
+            System.Cpu.PC = relay;                  // the relay masks interrupts itself
+            dbg_go();
+        }
+        set_msg(C_HIGH, "%s", m);
     } else if (!strcmp(tok[0], "help") || !strcmp(tok[0], "?")) {
         show_help = true;
     } else {

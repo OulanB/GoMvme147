@@ -11,6 +11,7 @@
 #include <fcntl.h>
 #include <libgen.h>
 #include <string.h>
+#include <signal.h>
 
 #include "system.h"
 #include "net.h"
@@ -40,6 +41,13 @@ static int uiSavedDisplay = 0;              // serial view on entering the UI, r
 
 /* This function runs once at startup. */
 SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[]) {
+    // s81: a write to a socket closed by the peer (libslirp: a host connection reset while
+    // the guest still sends, e.g. HTTP during apt) raises SIGPIPE, whose default action
+    // kills the process ("terminated due to signal 13"). Ignored, as QEMU does: the write
+    // then fails with EPIPE and slirp closes its side.
+#ifndef _WIN32
+    signal(SIGPIPE, SIG_IGN);
+#endif
     SDL_SetAppMetadata("Mvme147", "1.0", "org.o2s.goMvme147");
     SDL_SetHint(SDL_HINT_MAIN_CALLBACK_RATE, "60");     // SDL_AppIterate: 60 times per second (display only)
 
@@ -89,16 +97,23 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[]) {
         System.Io.ScsiLun[5] = 3;
         System.Io.ScsiLun[6] = 2;
         Scsi_Connect();
+//        Scsi_LoadDevice(0, "/Users/olivier/Emuls/Vme/Images/NetBSD2GO.hpi");
+//        Scsi_LoadDevice(1, "/Users/olivier/Emuls/Vme/Images/SD1.hpi");
+//        Scsi_LoadDevice(5, "/Users/olivier/Emuls/Vme/Images/install/netbsdboot.tap");
+//        Scsi_LoadDevice(6, "/Users/olivier/Emuls/Vme/Images/NetBSD-11.1-mvme68k.iso");
         System_TraceConfig();                       // TRACE_MODE only (also done by loadSystemConfig)
     }
     Bus_LoadRoms();                                     // ROM_BANK1 / ROM_BANK2 files
     Net_Init();                                         // NET_SLIRP_DHCP, NET_HOSTFWD_xxx lines read
     Io_Patch();
 
-    Terminal_Init(&System.TermA, TERM_VT100, textureSerial1, renderer, 1, 0); // VT52, serial1, channel A (console)
-    Terminal_Init(&System.TermB, TERM_VT100, textureSerial2, renderer, 1, 1); // VT52, serial1, channel B
-    Terminal_Init(&System.TermC, TERM_VT100, textureSerial3, renderer, 2, 0); // VT52, serial2, channel A
-    Terminal_Init(&System.TermD, TERM_VT100, textureSerial4, renderer, 2, 1); // VT52, serial2, channel B
+    // all four ports are VT100 / ANSI terminals (the guests use TERM=vt100 on every
+    // line); ports B-D were ADM terminals (kind 2, from the CP/M emulator) : they did not
+    // parse CSI sequences ("13CK" on backspace) and their cursor keys sent ADM codes
+    Terminal_Init(&System.TermA, TERM_VT100, textureSerial1, renderer, 1, 0);   // serial 1, channel A (console)
+    Terminal_Init(&System.TermB, TERM_VT100, textureSerial2, renderer, 1, 1);   // serial 1, channel B
+    Terminal_Init(&System.TermC, TERM_VT100, textureSerial3, renderer, 2, 0);   // serial 2, channel A
+    Terminal_Init(&System.TermD, TERM_VT100, textureSerial4, renderer, 2, 1);   // serial 2, channel B
 
     initSystem(System.size_ramIN, System.size_ramVMEL);  // as base
     Pcc_PowerUp(System.puTest);                         // PURESET: 147Bug confidence test
@@ -116,11 +131,15 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[]) {
     return SDL_APP_CONTINUE;  /* carry on with the program! */
 }
 
+float dxFloat = 0.0f;
+float dyFloat = 0.0f;
+BYTE flags = 0;
+char title[80];
+
 /* This function runs when a new event (mouse input, keypresses, etc) occurs. */
 SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event) {
     if (event->type == SDL_EVENT_QUIT) {
-        return SDL_APP_CONTINUE;    // do not end with CMD Q, quit by closing main window
-//        return SDL_APP_SUCCESS;  /* end the program, reporting success to the OS. */
+        return SDL_APP_SUCCESS;  /* end the program, reporting success to the OS. */
     }
     if (Dbg_Event(event))                           // event of the debugger window: handled there
         return SDL_APP_CONTINUE;
@@ -156,16 +175,16 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event) {
                 if (display == 4) display = 0;
                 titleTicks = 0;                     // title (with frequency) updated immediately
             }
-        } else if ((event->type == SDL_EVENT_KEY_DOWN) && (event->key.key == SDLK_F10) && (event->key.mod & SDL_KMOD_CTRL)) {
+        } else if ((event->type == SDL_EVENT_KEY_DOWN) && (event->key.key == SDLK_F10)) {
             if (!event->key.repeat)
-                Dbg_Toggle();                       // Ctrl F10: debugger window
-        } else if ((event->type == SDL_EVENT_KEY_DOWN) && (event->key.key == SDLK_F11) && (event->key.mod & SDL_KMOD_CTRL)) {
+                Dbg_Toggle();                       // F10: debugger window
+        } else if ((event->type == SDL_EVENT_KEY_DOWN) && (event->key.key == SDLK_F11)) {
             if (!event->key.repeat)
-                Fb_Toggle();                        // Ctrl F11: framebuffer window
-        } else if ((event->type == SDL_EVENT_KEY_DOWN) && (event->key.key == SDLK_F12) && (event->key.mod & SDL_KMOD_CTRL)) {
+                Fb_Toggle();                        // F11: framebuffer window
+        } else if ((event->type == SDL_EVENT_KEY_DOWN) && (event->key.key == SDLK_F12)) {
             if (!event->key.repeat) {
 #ifndef TRACE_MODE
-                System.turbo = !System.turbo;       // Ctrl F12: turbo / normal speed (ignored in TRACE_MODE)
+                System.turbo = !System.turbo;       // F12: turbo / normal speed (ignored in TRACE_MODE)
 #endif
                 titleTicks = 0;                     // title updated immediately
             }
@@ -270,6 +289,13 @@ void SDL_AppQuit(void *appstate, SDL_AppResult result) {
     Terminal_Close(&System.TermB);
     Terminal_Close(&System.TermC);
     Terminal_Close(&System.TermD);
+/*    if (System.chipset.dc) {
+        DiscCtr_Save(0, "");
+        DiscCtr_Save(1, "");
+        DiscCtr_Save(2, "");
+        DiscCtr_Save(3, "");
+    } */
+    /* SDL will clean up the window/renderer for us. */
 }
 
 typedef struct {
@@ -354,7 +380,8 @@ static void SDLCALL callbackSavePath(void* userdata, const char* const* filelist
         ui_set_path(dialogData->lun, *filelist);   // taken by ui_do (main thread)
 }
 
-// what : 0..6 image of a scsi lun, 7 : config file, 8 / 9 : ROM bank 1 / 2, 10 : debugger symbols
+// what : 0..6 image of a scsi lun, 7 : config file, 8 / 9 : ROM bank 1 / 2, 10 : debugger symbols,
+//        12 / 13 : Linux kernel / initrd (s82)
 void OpenDialogLoad(int what) {
     if ((what >= 0) && (what < 7)) {
         DialogData.lun = what;
@@ -364,8 +391,9 @@ void OpenDialogLoad(int what) {
     } else if (what == 7) {
         dir_of(System.configName, DialogData.basepath, sizeof(DialogData.basepath));
         SDL_ShowOpenFileDialog(callbackLoadConfig, (void *)(&DialogData), window, NULL, 0, DialogData.basepath, false);
-    } else if ((what >= 8) && (what <= 10)) {
-        const char *cur = (what == 10) ? ui.symFile : ui.romFile[what - 8];
+    } else if (((what >= 8) && (what <= 10)) || (what == 12) || (what == 13)) {
+        const char *cur = (what == 10) ? ui.symFile : (what == 12) ? ui.linuxKernel :
+                          (what == 13) ? ui.linuxInitrd : ui.romFile[what - 8];
         char exp[1024];
         if (!expandPath(cur, exp)) snprintf(exp, sizeof(exp), "%s", cur);
         DialogData.lun = what;

@@ -37,6 +37,16 @@
 #define BUG_FREQ_MAX        25000000
 
 // ----------------------------------------------------------------------------
+//  Linux/m68k loader (linux.c, always built since s82): defaults of the configuration lines
+//  LINUX_KERNEL, LINUX_INITRD, LINUX_CMDLINE (used when the file has no such line); the
+//  other lines (LINUX_BOOT, LINUX_MEM_MAX) default to 0. Debugger command "linux [go]" at
+//  the 147-Bug> prompt, or LINUX_BOOT 1 / the "Linux" window of the UI.
+// ----------------------------------------------------------------------------
+#define LINUX_KERNEL        "~/MVME/Linux/vmlinuxfb"            // uncompressed ELF (not vmlinux.gz)
+#define LINUX_INITRD        ""                                  // "" : none
+#define LINUX_CMDLINE       "earlyprintk keep_bootcon console=tty0 lpj=48640 root=/dev/sda rw"
+
+// ----------------------------------------------------------------------------
 //  Frozen configuration of TRACE_MODE
 // ----------------------------------------------------------------------------
 #define TRACE_CPUFREQ       200                  // MHz (System.freq is in Hz)
@@ -54,11 +64,13 @@
 #ifdef TRACE_MODE
 #define CONFIG_FILE_DEFAULT     "~/MVME/Ref/mvme147_netbsd.config"                          // configuration file loaded at start-up
 #else
-#define CONFIG_FILE_DEFAULT     "~/MVME/mvme147_netbsd.config"                          // configuration file loaded at start-up
+// #define CONFIG_FILE_DEFAULT     "~/MVME/mvme147_linux.config"                          // configuration file loaded at start-up
+#define CONFIG_FILE_DEFAULT     "~/MVME/mvme147_netbsd_20GB.config"                          // configuration file loaded at start-up
+// #define CONFIG_FILE_DEFAULT     "~/MVME/mvme147_OS9.config"                          // configuration file loaded at start-up
 #endif
 #define CONFIG_FILE_FALLBACK    "./mvme147.config"                                      // used if CONFIG_FILE_DEFAULT cannot be expanded
 #define TRACE_FILE_DEFAULT      "~/MVME/mvme147_trace_hash.txt"            // MVME_TRACE_FILE
-#define TRACE_REF_DEFAULT       "~/MVME/Ref/mvme147_trace_hash_ref4.txt"   // MVME_TRACE_REF (NULL: no comparison)
+#define TRACE_REF_DEFAULT       "~/MVME/Ref/mvme147_trace_hash_ref5.txt"   // MVME_TRACE_REF (NULL: no comparison)
 #define TRACE_SHIFT_DEFAULT     24                                                      // MVME_TRACE_SHIFT
 #define OPSTATS_FILE_DEFAULT    "opstats.txt"                                           // MVME_OPSTATS (PROFILE_OPS)
 #define POLLSTATS_FILE_DEFAULT  "pollstats.txt"                                         // MVME_POLLSTATS (PROFILE_POLL)

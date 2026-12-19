@@ -13,6 +13,9 @@
 //  - Serial: rate, Backspace -> DEL, SDL / pty / link of each port;
 //  - Network: fixed addresses (information), DHCP host name, TCP / UDP port forwarding;
 //  - Debugger: SYMBOLS file, DUMP_CONSOLE file;
+//  - Linux (s82): kernel, initrd, command line, memory, boot at reset, boot now; hidden by
+//    default, opened from "Windows..." over the others;
+//  - Keyboard (s83): framebuffer paste rate (PASTE_RATE), paste in progress, Cancel; hidden by default;
 //  - Session: config file, Save / Save As / Load, RESET, ABORT, layout, status line.
 //  Settings are applied with the emulation paused (ui_apply) when leaving the UI or before
 //  a save. Marks: (R) applied by a reset (armed automatically), (S) at the next start.
@@ -30,6 +33,8 @@
 
 #include "system.h"
 #include "net.h"
+#include "linux.h"
+#include "fb.h"
 
 // #include "atlas.inl"
 #include "Roms/monaco.inl"
@@ -64,13 +69,14 @@ static SDL_AtomicInt ui_pending_on;
 //
 // windows and default layout (pixels of the 800x600 window)
 //
-enum { W_BOARD, W_FIRMWARE, W_SCSI, W_SERIAL, W_NETWORK, W_SESSION, W_DEBUGGER, W_COUNT };
+enum { W_BOARD, W_FIRMWARE, W_SCSI, W_SERIAL, W_NETWORK, W_SESSION, W_DEBUGGER, W_LINUX, W_KEYBOARD, W_COUNT };
 
 typedef struct {
     const char *title;                      // also the microui id: never change it at run time
     const char *shortName;                  // "Windows..." menu
     mu_Rect     def;                        // default layout
     int         opt;
+    bool        hidden;                     // closed by default (opened from "Windows...")
 } UI_WIN;
 
 static const UI_WIN ui_win[W_COUNT] = {
@@ -81,6 +87,8 @@ static const UI_WIN ui_win[W_COUNT] = {
     [W_NETWORK]  = { "Network",          "Network",  { 480, 337, 315, 150 }, 0 },
     [W_FIRMWARE] = { "Firmware",         "Firmware", {   5, 491, 470, 102 }, 0 },
     [W_DEBUGGER] = { "Debugger",         "Debugger", { 480, 491, 315, 102 }, 0 },
+    [W_LINUX]    = { "Linux",            "Linux",    {  60, 150, 680, 172 }, 0, true },
+    [W_KEYBOARD] = { "Keyboard",         "Keyboard", {  80, 340, 420, 100 }, 0, true },
 };
 
 static mu_Container *ui_cnt[W_COUNT];       // fetched at root level each frame
@@ -91,9 +99,10 @@ static bool ui_layoutNow;                   // request taken for the frame being
 static int win_begin(mu_Context *ctx, int w) {
     mu_Container *cnt = ui_cnt[w];
     if (ui_layoutNow || (cnt->rect.w == 0)) {
+        if (cnt->rect.w == 0 && ui_win[w].hidden) cnt->open = 0;   // first frame: stays closed
         cnt->rect = ui_win[w].def;
         ui_lockRect[w] = ui_win[w].def;             // also the locked layout
-        if (ui_layoutNow) cnt->open = 1;
+        if (ui_layoutNow) cnt->open = ui_win[w].hidden ? 0 : 1;
     }
     if (ui.locked) cnt->rect = ui_lockRect[w];
     else ui_lockRect[w] = cnt->rect;
@@ -152,9 +161,16 @@ static void ui_fill(bool turbo) {
     ui.abort = System.Io.Pcc.r.abort_int_ctrl.abort ? true : false;
     for (int b = 0; b < 2; b++)
         snprintf(ui.romFile[b], sizeof(ui.romFile[b]), "%s", System.romFile[b]);
-    ui.rtc1900 = (System.rtcBase == 1900) ? 1 : 0;
+    ui.rtcBase = System.rtcBase;
     snprintf(ui.symFile, sizeof(ui.symFile), "%s", System.symFile);
     snprintf(ui.dumpFile, sizeof(ui.dumpFile), "%s", System.dumpConsole);
+    ui.pasteRate = (int)System.pasteRate;
+    ui.linuxBoot = System.linuxBoot ? 1 : 0;
+    ui.linuxBootNow = false;
+    ui.linuxMemMax = (int)System.linuxMemMax;
+    snprintf(ui.linuxKernel, sizeof(ui.linuxKernel), "%s", System.linuxKernel);
+    snprintf(ui.linuxInitrd, sizeof(ui.linuxInitrd), "%s", System.linuxInitrd);
+    snprintf(ui.linuxCmdline, sizeof(ui.linuxCmdline), "%s", System.linuxCmdline);
     snprintf(ui.netHost, sizeof(ui.netHost), "%s", NetCfg.hostname);
     Net_FormatFwd(ui.netTcp, sizeof(ui.netTcp), NetCfg.tcp, NetCfg.nTcp);
     Net_FormatFwd(ui.netUdp, sizeof(ui.netUdp), NetCfg.udp, NetCfg.nUdp);
@@ -178,7 +194,9 @@ static void ui_apply(void) {
     ui.fbW = ui.fbH = ui.fbD = 0;                   // no framebuffer
     for (int i = 0; i < 7; i++)
         ui.mmap[i] = 0;                             // RAM copies: images never written
-    ui.rtc1900 = 0;
+    ui.rtcBase = 0;
+    ui.linuxBoot = 0;                               // 147Bug boots (the reference)
+    ui.linuxBootNow = false;
 #ifdef TRACE_SERIAL_BAUD
     ui.baud = TRACE_SERIAL_BAUD;
 #endif
@@ -226,7 +244,7 @@ static void ui_apply(void) {
     System.ctrlH_del = (ui.ctrlH != 0);
     System.syncTime = (ui.syncTime != 0);
     System.puTest = (ui.puTest != 0);
-    int base = ui.rtc1900 ? 1900 : 0;
+    int base = ui.rtcBase;
     if (base != System.rtcBase) {                   // year register rewritten with the new base
         System.rtcBase = base;
         if (System.syncTime)
@@ -247,6 +265,17 @@ static void ui_apply(void) {
     if (strcmp(ui.dumpFile, System.dumpConsole) != 0) {    // console dump
         snprintf(System.dumpConsole, sizeof(System.dumpConsole), "%s", ui.dumpFile);
         Terminal_SetDump(&System.TermA, System.dumpConsole);
+    }
+    System.pasteRate = (DWORD)ui.pasteRate;         // keyboard: used by the next paste pass
+    System.linuxBoot = (ui.linuxBoot != 0);         // Linux loader: used at the next reset
+    System.linuxMemMax = (DWORD)ui.linuxMemMax;
+    snprintf(System.linuxKernel, sizeof(System.linuxKernel), "%s", ui.linuxKernel);
+    snprintf(System.linuxInitrd, sizeof(System.linuxInitrd), "%s", ui.linuxInitrd);
+    snprintf(System.linuxCmdline, sizeof(System.linuxCmdline), "%s", ui.linuxCmdline);
+    if (ui.linuxBootNow) {                          // "Boot now": reset, then Linux once
+        System.linuxBootOnce = true;
+        ui.linuxBootNow = false;
+        restart = true;
     }
     if (Net_HostnameOk(ui.netHost)) {               // network: used at the next start
         snprintf(NetCfg.hostname, sizeof(NetCfg.hostname), "%s", ui.netHost);
@@ -375,6 +404,10 @@ static void ui_take_path(void) {
         snprintf(ui.symFile, sizeof(ui.symFile), "%s", ui_pending_path);
     else if (ui_pending_what == 11)
         snprintf(ui.dumpFile, sizeof(ui.dumpFile), "%s", ui_pending_path);
+    else if (ui_pending_what == 12)
+        snprintf(ui.linuxKernel, sizeof(ui.linuxKernel), "%s", ui_pending_path);
+    else if (ui_pending_what == 13)
+        snprintf(ui.linuxInitrd, sizeof(ui.linuxInitrd), "%s", ui_pending_path);
     SDL_SetAtomicInt(&ui_pending_on, 0);
 }
 
@@ -509,7 +542,17 @@ static void firmware_window(mu_Context *ctx) {
     }
     mu_layout_row(ctx, 3, (int[]) { 100, 105, -1 }, 0);
     mu_label(ctx, "RTC year base");
-    if (mu_button(ctx, ui.rtc1900 ? "1900 (OS-9)" : "1968 (NetBSD)")) { ui.rtc1900 = !ui.rtc1900; }
+    {   // presets cycled by the button; another year from the config is shown as is
+        char rb[24];
+        switch (ui.rtcBase) {
+            case 0:    snprintf(rb, sizeof(rb), "1968 (NetBSD)"); break;
+            case 1970: snprintf(rb, sizeof(rb), "1970 (Linux)"); break;
+            case 1900: snprintf(rb, sizeof(rb), "1900 (OS-9)"); break;
+            default:   snprintf(rb, sizeof(rb), "%d", ui.rtcBase); break;
+        }
+        if (mu_button(ctx, rb))
+            ui.rtcBase = (ui.rtcBase == 0) ? 1970 : (ui.rtcBase == 1970) ? 1900 : 0;
+    }
     mu_checkbox(ctx, "Sync with host clock", &ui.syncTime);
     win_end(ctx, W_FIRMWARE);
 }
@@ -652,6 +695,99 @@ static void debugger_window(mu_Context *ctx) {
     win_end(ctx, W_DEBUGGER);
 }
 
+static void linux_window(mu_Context *ctx) {
+    static const int memMB[] = { 0, 16, 32, 64, 128, 256, 512, 1024, 2048, 3072 };
+    char buf[64];
+    if (!win_begin(ctx, W_LINUX)) return;
+    mu_push_id(ctx, "kernel", 6);
+    mu_layout_row(ctx, 4, (int[]) { 60, 470, 45, -1 }, 0);
+    mu_label(ctx, "Kernel");
+    mu_textbox(ctx, ui.linuxKernel, sizeof(ui.linuxKernel));
+    if (mu_button(ctx, "Load")) { OpenDialogLoad(12); }
+    if (mu_button(ctx, "Clear")) { ui.linuxKernel[0] = 0; }
+    mu_pop_id(ctx);
+    mu_layout_row(ctx, 2, (int[]) { 60, -1 }, 0);
+    mu_label(ctx, "");
+    mu_label(ctx, Linux_KernelInfo(ui.linuxKernel));
+    mu_push_id(ctx, "initrd", 6);
+    mu_layout_row(ctx, 4, (int[]) { 60, 470, 45, -1 }, 0);
+    mu_label(ctx, "Initrd");
+    mu_textbox(ctx, ui.linuxInitrd, sizeof(ui.linuxInitrd));
+    if (mu_button(ctx, "Load")) { OpenDialogLoad(13); }
+    if (mu_button(ctx, "Clear")) { ui.linuxInitrd[0] = 0; }
+    mu_pop_id(ctx);
+    mu_layout_row(ctx, 2, (int[]) { 60, -1 }, 0);
+    mu_label(ctx, "Cmdline");
+    mu_textbox(ctx, ui.linuxCmdline, sizeof(ui.linuxCmdline));
+
+    mu_layout_row(ctx, 4, (int[]) { 150, 60, 240, -1 }, 0);
+    if (ui.linuxMemMax == 0) snprintf(buf, sizeof(buf), "Memory: all (3 GB max)");
+    else if (ui.linuxMemMax >= 1024) snprintf(buf, sizeof(buf), "Memory: %d GB", ui.linuxMemMax / 1024);
+    else snprintf(buf, sizeof(buf), "Memory: %d MB", ui.linuxMemMax);
+    mu_label(ctx, buf);
+    if (mu_button(ctx, "change")) { mu_open_popup(ctx, "LinuxMemT"); }
+    if (mu_begin_popup(ctx, "LinuxMemT")) {
+        mu_Container *pop = mu_get_current_container(ctx);
+        mu_layout_row(ctx, 1, (int[]) { 140 }, 24);
+        for (int k = 0; k < (int)(sizeof(memMB) / sizeof(memMB[0])); k++) {
+            if (memMB[k] == 0) snprintf(buf, sizeof(buf), "all (3 GB max)");
+            else if (memMB[k] >= 1024) snprintf(buf, sizeof(buf), "%5d GB", memMB[k] / 1024);
+            else snprintf(buf, sizeof(buf), "%5d MB", memMB[k]);
+            if (mu_button(ctx, buf)) { ui.linuxMemMax = memMB[k]; close_popup(pop); }
+        }
+        mu_end_popup(ctx);
+    }
+    mu_checkbox(ctx, "Boot Linux at reset (no 147Bug)", &ui.linuxBoot);
+#ifdef TRACE_MODE
+    mu_label(ctx, "(off: TRACE_MODE)");
+#else
+    mu_Color save;
+    color_text_begin(ctx, ui.linuxBootNow, 255, 0, 0, &save);
+    if (mu_button(ctx, "Boot now")) {
+        ui.linuxBootNow = !ui.linuxBootNow;
+        snprintf(ui.status, sizeof(ui.status), "%s", ui.linuxBootNow ?
+                 "Linux boot armed: reset + Linux on exit (right click)" : "Linux boot cancelled");
+    }
+    ctx->style->colors[MU_COLOR_TEXT] = save;
+#endif
+    win_end(ctx, W_LINUX);
+}
+
+static void keyboard_window(mu_Context *ctx) {
+    static const int rates[] = { 0, 25, 50, 100, 200, 400, 800 };
+    char buf[96];
+    if (!win_begin(ctx, W_KEYBOARD)) return;
+    mu_layout_row(ctx, 2, (int[]) { 260, -1 }, 0);
+    if (ui.pasteRate == 0) snprintf(buf, sizeof(buf), "Paste rate: unlimited");
+    else snprintf(buf, sizeof(buf), "Paste rate: %d characters/s", ui.pasteRate);
+    mu_label(ctx, buf);
+    if (mu_button(ctx, "change")) { mu_open_popup(ctx, "PasteRateT"); }
+    if (mu_begin_popup(ctx, "PasteRateT")) {
+        mu_Container *pop = mu_get_current_container(ctx);
+        mu_layout_row(ctx, 1, (int[]) { 120 }, 24);
+        for (int k = 0; k < (int)(sizeof(rates) / sizeof(rates[0])); k++) {
+            if (rates[k] == 0) snprintf(buf, sizeof(buf), "unlimited");
+            else snprintf(buf, sizeof(buf), "%5d /s", rates[k]);
+            if (mu_button(ctx, buf)) { ui.pasteRate = rates[k]; close_popup(pop); }
+        }
+        mu_end_popup(ctx);
+    }
+    int done, total;
+    if (Fb_PasteStatus(&done, &total)) {
+        snprintf(buf, sizeof(buf), "Paste: %d / %d bytes (%d %%)", done, total,
+                 total ? (int)((long long)done * 100 / total) : 100);
+        mu_label(ctx, buf);
+        if (mu_button(ctx, "Cancel")) {
+            Fb_PasteCancel();
+            snprintf(ui.status, sizeof(ui.status), "Paste cancelled");
+        }
+    } else {
+        mu_label(ctx, "Paste: none (Ctrl+Shift+V in the framebuffer)");
+        mu_label(ctx, "");
+    }
+    win_end(ctx, W_KEYBOARD);
+}
+
 static void session_window(mu_Context *ctx) {
     mu_Color save;
     if (!win_begin(ctx, W_SESSION)) return;
@@ -667,8 +803,12 @@ static void session_window(mu_Context *ctx) {
     if (mu_begin_popup(ctx, "WindowsT")) {
         mu_layout_row(ctx, 1, (int[]) { 110 }, 0);
         for (int w = 0; w < W_COUNT; w++)
-            if (w != W_SESSION)
+            if (w != W_SESSION) {
+                int was = ui_cnt[w]->open;
                 mu_checkbox(ctx, ui_win[w].shortName, &ui_cnt[w]->open);
+                if (!was && ui_cnt[w]->open)
+                    mu_bring_to_front(ctx, ui_cnt[w]);  // opened: over the other windows
+            }
         mu_end_popup(ctx);
     }
 
@@ -699,6 +839,8 @@ static void process_frame(mu_Context *ctx) {
     serial_window(ctx);
     network_window(ctx);
     debugger_window(ctx);
+    linux_window(ctx);
+    keyboard_window(ctx);
     session_window(ctx);
     mu_end(ctx);
 }

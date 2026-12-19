@@ -14,6 +14,7 @@
 // #define DEBUG_REGS
 
 // #define DEBUG_BRAM
+#define DEBUG_PCC
 // #define DEBUG_CLOCK
 // #define DEBUG_SERIAL
 // #define DEBUG_PRINTER
@@ -94,10 +95,12 @@ static uint64_t rtc_now_ms(void) {
 }
 
 // Year register of the MK48T02 (two BCD digits), base chosen by the RTC_BASE line of the
-// configuration (System.rtcBase, 0 = default):
+// configuration (System.rtcBase, any year, 0 = default 1968):
 //  - 1968 (default, NetBSD/mvme68k): register = year - 1968 (0..99 -> 1968..2067); 147Bug
 //    displays these two digits as is (2026 -> "58");
-//  - 1900 (OS-9, usual convention): register = year % 100 (2026 -> "26"), 00-69 read as 20xx.
+//  - 1970 (Linux rtc-m48t59 on MVME147): register = year - 1970 (2026 -> "56");
+//  - 1900 (OS-9, usual convention): register = year % 100 (2026 -> "26"), 00-69 read as 20xx;
+//  - any other base B: register = year - B, clamped to 0..99.
 static int rtc_base(void) { return System.rtcBase ? System.rtcBase : 1968; }
 static int rtc_reg_year(int year) {                 // real year -> register value 0..99
     int y = (rtc_base() == 1900) ? year % 100 : year - rtc_base();
@@ -219,9 +222,7 @@ static void clock_write(WORD reg, BYTE data) {
                 Io->clk_date = Io->bram[CLK_DATE] & 0x3F;
                 Io->clk_month = Io->bram[CLK_MONTH] & 0x1F;
                 Io->clk_year = Io->bram[CLK_YEAR];
-                uint64_t now = rtc_now_ms();
-                Io->clk_last = Io->clk_stop ? now : now - ((now - Io->clk_last) % 1000);
-//                Io->clk_last = rtc_now_ms();
+                Io->clk_last = rtc_now_ms();
 #ifdef DEBUG_CLOCK
                 fprintf(stderr, "load clock %x:%x:%x %x/%x/%x\n", Io->clk_hours, Io->clk_minutes, Io->clk_seconds,
                         Io->clk_date, Io->clk_month, Io->clk_year);
@@ -279,11 +280,6 @@ static void clock_write(WORD reg, BYTE data) {
     }
 }
 
-#ifdef DEBUG_CLOCK
-static BYTE last_sec= 0;
-static int sec_count = 0;
-#endif
-
 static BYTE clock_read(WORD reg) {
     if ((reg & 0xF) != 0x8)
         updateRTC(rtc_now_ms());
@@ -298,13 +294,7 @@ static BYTE clock_read(WORD reg) {
         case 0x09:  // seconds & STOP bit
             data = Io->bram[CLK_SECONDS] | (Io->clk_stop ? 0x80 : 0);
 #ifdef DEBUG_CLOCK
-            if (data != last_sec) {
-                fprintf(stderr, "CLK secs was read %02X %d times and now is %02X\n", last_sec, sec_count, data);
-                last_sec = data;
-                sec_count = 0;
-            } else {
-                sec_count++;
-            }
+            fprintf(stderr, "CLK secs -> %02X\n", data);
 #endif
             break;
         case 0x0A:  // minutes
@@ -520,10 +510,6 @@ void Io_Write(BYTE *dataPtr, WORD addr, BYTE s) {
 //    System.bus = BUS_ERROR;
     return;
 }
-
-#ifdef DEBUG_TIMER
-BYTE last_timer1_ctrl = 0;
-#endif
 
 void Io_Read(BYTE *dataPtr, WORD addr, BYTE s) {
     if (addr + s <= 0x1000) {                                 // bram

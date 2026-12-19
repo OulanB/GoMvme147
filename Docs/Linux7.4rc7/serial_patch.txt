@@ -1,0 +1,4 @@
+patch -p1 < 0001-serial-pmac_zilog-mvme147.patch
+patch -p1 < 0002-serial-Kconfig-pmac_zilog-mvme147.patch
+./scripts/config -e SERIAL_PMACZILOG -e SERIAL_PMACZILOG_TTYS -e SERIAL_PMACZILOG_CONSOLE
+make olddefconfig && make -j$(nproc) vmlinux
