@@ -1,0 +1,25 @@
+# GoMvme147 regression references (tools/regress.sh)
+#
+# One reference per line, fields separated by spaces (no spaces inside a field, ~ allowed):
+#   name     short name (used for the log and trace files)
+#   config   configuration file of the run (MVME_CONFIG): CPUFREQ, RAM, ROM banks, RTC_BASE,
+#            disks (frozen copies, loaded in RAM: never written), LINUX_*, BRAM
+#   ref      reference trace (MVME_TRACE_REF); recording (-R) writes <ref>.new
+#   until    console text that ends a recording (MVME_TRACE_UNTIL), - for none
+#   stop     pass limit (MVME_TRACE_STOP): end of a recording without "until", safety otherwise
+#   shift    one check line every 2^shift passes (MVME_TRACE_SHIFT), same for record and compare
+#   timeout  host seconds before the run is killed
+#   send     scripted console input (MVME_TRACE_SEND) "expect|send;expect|send", - for none;
+#            until is armed after the last send. Escapes in until and send: \r \n \s(space) \| \; \\
+#
+# s84: the per-instruction hash changed (4 lanes): references recorded before s84 (ref5) give a
+# divergence at line 1 on h= only. Record ref6 with  tools/regress.sh -R netbsd-bug242  and check
+# that only h= differs from ref5 (see the s84 notes), then rename ref6.txt.new to ref6.txt.
+#
+# name          config                                ref                                        until        stop         shift timeout send
+netbsd-bug242   ~/MVME/Ref/mvme147_netbsd.config      ~/MVME/Ref/mvme147_trace_hash_ref6.txt     -            2063597568   24    900     -
+netbsd-bug250   ~/MVME/Ref/mvme147_bug250.config      ~/MVME/Ref/trace_bug250.txt                login:       8000000000   24    900     -
+os9             ~/MVME/Ref/mvme147_os9.config         ~/MVME/Ref/trace_os9.txt                   $\s          8000000000   24    900     RomBug:|g\r;menu:|hs\r
+linux           ~/MVME/Ref/mvme147_linux.config       ~/MVME/Ref/trace_linux.txt                 login:       60000000000  24    3600    -
+# Later: test68k (guest program, ~/MVME/Ref/test68k_v4.c) on the frozen NetBSD disk, after the login:
+# netbsd-test68k ~/MVME/Ref/mvme147_netbsd.config  ~/MVME/Ref/trace_test68k.txt  tests\sOK  20000000000  24  1800  login:|root\r;#\s|/root/test68k\r

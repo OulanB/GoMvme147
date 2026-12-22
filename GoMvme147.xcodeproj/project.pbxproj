@@ -54,6 +54,11 @@
 			path = Docs;
 			sourceTree = "<group>";
 		};
+		097CFEF230DAFC800076C56E /* tools */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = tools;
+			sourceTree = "<group>";
+		};
 		09AEB7C9308A46E400897C69 /* GoMvme147 */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			exceptions = (
@@ -78,6 +83,7 @@
 		09AEB7BE308A46E400897C69 = {
 			isa = PBXGroup;
 			children = (
+				097CFEF230DAFC800076C56E /* tools */,
 				0930746E30C96A800089F529 /* Docs */,
 				09AEB7C9308A46E400897C69 /* GoMvme147 */,
 				09AEB7D9308AAAFD00897C69 /* Frameworks */,
@@ -117,6 +123,7 @@
 			buildRules = (
 			);
 			fileSystemSynchronizedGroups = (
+				097CFEF230DAFC800076C56E /* tools */,
 				09AEB7C9308A46E400897C69 /* GoMvme147 */,
 			);
 			name = GoMvme147;
