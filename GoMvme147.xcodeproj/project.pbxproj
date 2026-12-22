@@ -26,6 +26,7 @@
 
 /* Begin PBXFileReference section */
 		0953D86730B3764300C4EDBC /* libslirp.0.dylib */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.dylib"; name = libslirp.0.dylib; path = "../../Temporaire/libslirp-master/build/libslirp.0.dylib"; sourceTree = "<group>"; };
+		097CFEF530DAFD680076C56E /* README.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = README.md; sourceTree = "<group>"; };
 		09AEB7C7308A46E400897C69 /* GoMvme147.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = GoMvme147.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		09AEB7DA308AAAFD00897C69 /* SDL3.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; path = SDL3.xcframework; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -83,6 +84,7 @@
 		09AEB7BE308A46E400897C69 = {
 			isa = PBXGroup;
 			children = (
+				097CFEF530DAFD680076C56E /* README.md */,
 				097CFEF230DAFC800076C56E /* tools */,
 				0930746E30C96A800089F529 /* Docs */,
 				09AEB7C9308A46E400897C69 /* GoMvme147 */,
@@ -123,7 +125,6 @@
 			buildRules = (
 			);
 			fileSystemSynchronizedGroups = (
-				097CFEF230DAFC800076C56E /* tools */,
 				09AEB7C9308A46E400897C69 /* GoMvme147 */,
 			);
 			name = GoMvme147;
