@@ -501,6 +501,10 @@ int Terminal_PixelHeight(TERMINAL *self) {
 }
 
 void Terminal_Send(TERMINAL *self, char code) {
+#ifdef TRACE_HASH
+    if (self == &System.TermA)                  // s84: console, MVME_TRACE_UNTIL
+        System_TraceConsole(code);
+#endif
     if (self->fd) {                             // DUMP_CONSOLE
         fputc(code, self->fd);
         if (code == '\n')

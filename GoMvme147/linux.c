@@ -255,7 +255,11 @@ bool Linux_Stage(DWORD *relay, char *msg, size_t len) {
     {
         BYTE seed[2 + 32];                              // BI_RNG_SEED: be16 length, then the bytes
         put16(seed, 32);
+#ifdef TRACE_MODE
+        srand(0x147u);                                  // s84: fixed seed, the run must be deterministic
+#else
         srand((unsigned)time(NULL) ^ (unsigned)System.cycles);
+#endif
         for (int i = 0; i < 32; i++) seed[2 + i] = (BYTE)(rand() >> 7);
         bn = bi_add(bi, bn, BI_RNG_SEED, seed, sizeof(seed));
     }

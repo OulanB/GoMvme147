@@ -73,7 +73,9 @@ enum {
 // (cycles / freq_eff) instead of host time. Use it in normal mode
 // (TURBO 0): the time base is fixed there, so the result is deterministic.
 //
-// RTC_FIXED is set in build_options.h (directly or through TRACE_MODE).
+// RTC_FIXED is set in build_options.h (directly or through TRACE_MODE). s84: the
+// RTC_FIXED_DATE line of the configuration file replaces that date (e.g. a Linux
+// reference whose disk has files dated after RTC_FIXED).
 
 // clock reference time, in ms
 static uint64_t rtc_now_ms(void) {
@@ -118,7 +120,7 @@ static void clock_sync(void) {
     time_t raw_time;
     struct tm local_time;
 #ifdef RTC_FIXED
-    raw_time = (time_t)RTC_FIXED;
+    raw_time = System.rtcFixedDate ? (time_t)System.rtcFixedDate : (time_t)RTC_FIXED;
     gmtime_r(&raw_time, &local_time);           // independent of the host time zone
 #else
     time(&raw_time);

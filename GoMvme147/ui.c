@@ -187,15 +187,17 @@ static void status_add(const char *msg) {
 static void ui_apply(void) {
     System_Pause();
 #ifdef TRACE_MODE
-    ui.freq = TRACE_CPUFREQ * 1000000;              // frozen configuration: UI changes ignored (Hz)
+    // frozen configuration: UI changes ignored, the values of the reference's
+    // configuration file are kept (s84: they are no longer fixed by build_options.h)
+    ui.freq = System.freq;                          // Hz
     ui.turbo = 0;
-    ui.ramIN = (uint32_t)TRACE_RAM_KB * 1024u;
-    ui.ramL = (uint32_t)TRACE_RAML_KB * 1024u;
+    ui.ramIN = System.size_ramIN;
+    ui.ramL = System.size_ramVMEL;
     ui.fbW = ui.fbH = ui.fbD = 0;                   // no framebuffer
     for (int i = 0; i < 7; i++)
         ui.mmap[i] = 0;                             // RAM copies: images never written
-    ui.rtcBase = 0;
-    ui.linuxBoot = 0;                               // 147Bug boots (the reference)
+    ui.rtcBase = System.rtcBase;
+    ui.linuxBoot = System.linuxBoot ? 1 : 0;
     ui.linuxBootNow = false;
 #ifdef TRACE_SERIAL_BAUD
     ui.baud = TRACE_SERIAL_BAUD;

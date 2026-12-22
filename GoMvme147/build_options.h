@@ -13,9 +13,13 @@
 //    - NET_OFF    : no host network engine, the wire stays empty (net.c)
 //    - a frozen configuration (System_TraceConfig, system.c), applied after every
 //      configuration load and every UI change, whatever the config file says:
-//      turbo off (also F12), TRACE_CPUFREQ, TRACE_RAM_KB, TRACE_RAML_KB, the four
-//      serial ports on SDL only (no pty), and TRACE_SERIAL_BAUD if defined.
+//      turbo off (also F12), no framebuffer, disks in RAM copy, the four serial
+//      ports on SDL only (no pty). Since s84 everything else (CPUFREQ, RAM, RAML,
+//      ROM banks, RTC_BASE, SERIAL_BAUD, LINUX_*) comes from the configuration file
+//      of the reference, chosen with MVME_CONFIG, unless a TRACE_* override below
+//      is defined.
 //  Still up to the user: no keyboard input, disks and config not saved between runs.
+//  Regression runs: tools/regress.sh (headless, MVME_TRACE_FAST, MVME_TRACE_EXIT).
 //
 //  Each option can also be enabled on its own below, without TRACE_MODE.
 //
@@ -47,11 +51,14 @@
 #define LINUX_CMDLINE       "earlyprintk keep_bootcon console=tty0 lpj=48640 root=/dev/sda rw"
 
 // ----------------------------------------------------------------------------
-//  Frozen configuration of TRACE_MODE
+//  Optional overrides of the TRACE_MODE configuration (s84: off, the configuration file
+//  of each reference decides; ref5 uses Ref/mvme147_netbsd.config: 200 MHz, 32 MB, no
+//  VME RAM, RTC_BASE 1968, 147Bug 2.42 + vxbbe2)
 // ----------------------------------------------------------------------------
-#define TRACE_CPUFREQ       200                  // MHz (System.freq is in Hz)
-#define TRACE_RAM_KB        32768               // on-board RAM: 32 MB
-#define TRACE_RAML_KB       0                   // no VME RAM (faster NetBSD start-up)
+// #define TRACE_CPUFREQ       200              // MHz (System.freq is in Hz)
+// #define TRACE_RAM_KB        32768            // on-board RAM: 32 MB
+// #define TRACE_RAML_KB       0                // no VME RAM (faster NetBSD start-up)
+// #define TRACE_RTC_BASE      1968             // year base of the MK48T02
 // #define TRACE_SERIAL_BAUD   115200           // otherwise SERIAL_BAUD of the config file
 // ROM files of the reference (otherwise the ROM_BANKx lines of the config file; the reference
 // was recorded with 147Bug 2.42 in bank 1 and the VxWorks boot ROM vxbbe2 in bank 2)
@@ -62,10 +69,10 @@
 //  Default file names (an environment variable, when set, takes precedence)
 // ----------------------------------------------------------------------------
 #ifdef TRACE_MODE
-#define CONFIG_FILE_DEFAULT     "~/MVME/Ref/mvme147_netbsd.config"                          // configuration file loaded at start-up
+#define CONFIG_FILE_DEFAULT     "~/MVME/Ref/mvme147_netbsd.config"                          // configuration file loaded at start-up (MVME_CONFIG overrides it)
 #else
-// #define CONFIG_FILE_DEFAULT     "~/MVME/mvme147_linux.config"                          // configuration file loaded at start-up
-#define CONFIG_FILE_DEFAULT     "~/MVME/mvme147_netbsd_20GB.config"                          // configuration file loaded at start-up
+#define CONFIG_FILE_DEFAULT     "~/MVME/mvme147_linux_net.config"                          // configuration file loaded at start-up
+// #define CONFIG_FILE_DEFAULT     "~/MVME/mvme147_netbsd_20GB.config"                          // configuration file loaded at start-up
 // #define CONFIG_FILE_DEFAULT     "~/MVME/mvme147_OS9.config"                          // configuration file loaded at start-up
 #endif
 #define CONFIG_FILE_FALLBACK    "./mvme147.config"                                      // used if CONFIG_FILE_DEFAULT cannot be expanded

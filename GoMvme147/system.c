@@ -8,6 +8,7 @@
 #include "system.h"
 #include "linux.h"
 #include <strings.h>      // strcasecmp
+#include <time.h>         // timegm (RTC_FIXED_DATE)
 
 #include <stdlib.h>
 #include <stdio.h>
@@ -146,8 +147,28 @@ DWORD getCpuReg(BYTE reg) {
 //                     "TRACE_HASH: STOP" (breakpoint), then no more comparison
 //   MVME_TRACE_FROM   detail window [FROM, TO[ (pass numbers): one line
 //   MVME_TRACE_TO     per instruction (registers + disassembly)
+//   MVME_TRACE_STOP   (s84) stop after this many passes (to record a new reference)
+//   MVME_TRACE_UNTIL  (s84) text seen on the console (SCC1 A, e.g. "login:"): the run
+//                     stops at the next check line, so that a new reference ends at a
+//                     known point of the boot. Ignored while a reference is compared
+//                     (its end decides)
+//   MVME_TRACE_SEND   (s84) scripted console input: "expect|send;expect|send…". Each send
+//                     is queued on the console input (SCC1 A) when its expect text has
+//                     been written on the console, in order (emulation thread: the run
+//                     stays deterministic). MVME_TRACE_UNTIL is armed after the last
+//                     send. Escapes in SEND and UNTIL: \r \n \s (space) \| \; \\
+//                     e.g. OS-9: "147-Bug>|g\r;RomBug:|hs\r" (prompts to check)
+//   MVME_TRACE_EXIT   (s84) 1: quit the emulator when the run is decided: end of the
+//                     reference reached (exit code 0), first divergence (exit code 1),
+//                     MVME_TRACE_STOP or MVME_TRACE_UNTIL reached (0). Unset: the
+//                     emulation goes on (interactive use, breakpoint on "TRACE_HASH: STOP")
+//   MVME_TRACE_FAST   (s84, TRACE_MODE only) 1: no real-time pacing of the 1 ms slices.
+//                     The time base is fixed (cycles160k = freq / 160000) and every
+//                     device follows CPU cycles, so the trace is the same; the run is
+//                     only limited by the host (about 3x faster at 200 MHz)
 // The reference and the compared run must use the same SHIFT/FROM/TO,
 // and FILE must never name the REF file.
+// Regression script: tools/regress.sh (s84).
 //
 #ifdef TRACE_HASH
 static bool        th_ready = false;
@@ -161,6 +182,101 @@ static bool     th_ref_on = false;          // comparison active
 static uint64_t th_line = 0;
 static uint64_t th_n = 0;                   // passes through Cpu30_DoOp since start
 static uint64_t th_h = 0xcbf29ce484222325ULL;
+static uint64_t th_stop = 0;                // MVME_TRACE_STOP (0: none)
+static bool     th_exit = false;            // MVME_TRACE_EXIT
+static volatile int th_result = -1;         // -1 running, 0 passed / stopped, 1 divergence
+static uint64_t th_t0 = 0;                  // host time at the first pass (ns)
+static const char *th_until = NULL;         // MVME_TRACE_UNTIL
+static size_t   th_um = 0;                  // characters of th_until matched so far
+static bool     th_until_hit = false;
+#define TH_SEND_MAX 8
+static char     th_expect[TH_SEND_MAX][64];  // MVME_TRACE_SEND, unescaped
+static char     th_send[TH_SEND_MAX][64];
+static int      th_ns = 0, th_si = 0;       // pairs, next pair to wait for
+static size_t   th_sm = 0;                  // characters of th_expect[th_si] matched
+static char     th_until_buf[64];
+
+// s84: copy src (up to the stop character, or the end) into dst with the escapes of
+// MVME_TRACE_SEND; returns the position after the stop character (or the end)
+static const char *th_unescape(const char *src, char stop, char *dst, size_t size) {
+    size_t n = 0;
+    while (*src && *src != stop) {
+        char c = *src++;
+        if (c == '\\' && *src) {
+            c = *src++;
+            if (c == 'r') c = '\r';
+            else if (c == 'n') c = '\n';
+            else if (c == 's') c = ' ';
+        }
+        if (n + 1 < size) dst[n++] = c;
+    }
+    dst[n] = 0;
+    return *src ? src + 1 : src;
+}
+
+static void th_parse_send(const char *v) {
+    while (*v && th_ns < TH_SEND_MAX) {
+        v = th_unescape(v, '|', th_expect[th_ns], sizeof(th_expect[0]));
+        v = th_unescape(v, ';', th_send[th_ns], sizeof(th_send[0]));
+        if (th_expect[th_ns][0])
+            th_ns++;
+    }
+}
+
+// one pattern step: true when pat is fully matched (naive restart, enough for prompts)
+static bool th_match(const char *pat, size_t *m, char c) {
+    if (c == pat[*m]) {
+        if (pat[++*m] == 0) {
+            *m = 0;
+            return true;
+        }
+    } else {
+        *m = (c == pat[0]) ? 1 : 0;
+    }
+    return false;
+}
+
+// s84: run decided. With MVME_TRACE_EXIT the emulation thread stops (th_result >= 0
+// parks it) and SDL_AppIterate quits with the matching exit code.
+static void th_finish(int result, const char *what) {
+    if (th_result >= 0) return;
+    double s = (double)(SDL_GetTicksNS() - th_t0) / 1e9;
+    fprintf(stderr, "TRACE_HASH: %s after %llu passes, %llu lines compared, %.1f s host time (%.1f MIPS)\n",
+            what, (unsigned long long)th_n, (unsigned long long)th_line, s,
+            s > 0 ? (double)th_n / s / 1e6 : 0.0);
+    if (th_fd && th_fd != stderr) fflush(th_fd);
+    if (th_exit) th_result = result;
+}
+
+// -1 while the run goes on (or without MVME_TRACE_EXIT), else the exit code
+int System_TraceResult(void) {
+    return th_result;
+}
+
+// s84: every character written on the console (Terminal_Send of SCC1 A, emulation
+// thread: deterministic), for MVME_TRACE_UNTIL
+void System_TraceConsole(char c) {
+    if (!th_ready)
+        return;
+    if (th_si < th_ns) {                        // scripted input first, in order
+        if (th_match(th_expect[th_si], &th_sm, c)) {
+            fprintf(stderr, "TRACE_HASH: send %d at pass %llu after \"%s\"\n",
+                    th_si + 1, (unsigned long long)th_n, th_expect[th_si]);
+            for (const char *p = th_send[th_si]; *p; p++)
+                Terminal_Input(&System.TermA, (uint8_t)*p);
+            th_si++;
+        }
+        return;
+    }
+    if (th_until == NULL || th_until_hit)
+        return;
+    if (th_match(th_until, &th_um, c)) {
+        th_until_hit = true;
+        fprintf(stderr, "TRACE_HASH: \"%s\" seen on the console at pass %llu\n",
+                th_until, (unsigned long long)th_n);
+    }
+}
+
 
 static void th_config(void) {
     const char *v;
@@ -169,35 +285,60 @@ static void th_config(void) {
     if ((v = getenv("MVME_TRACE_TO"))    && *v) th_to    = strtoull(v, NULL, 0);
     if ((v = getenv("MVME_TRACE_FILE"))  && *v) th_file  = v;
     if ((v = getenv("MVME_TRACE_REF"))   && *v) th_refname = v;
+    if ((v = getenv("MVME_TRACE_STOP"))  && *v) th_stop  = strtoull(v, NULL, 0);
+    if ((v = getenv("MVME_TRACE_EXIT"))  && *v) th_exit  = atoi(v) != 0;
+    if ((v = getenv("MVME_TRACE_UNTIL")) && *v) {
+        th_unescape(v, 0, th_until_buf, sizeof(th_until_buf));
+        th_until = th_until_buf;
+    }
+    if ((v = getenv("MVME_TRACE_SEND"))  && *v) th_parse_send(v);
+    th_t0 = SDL_GetTicksNS();
     if (th_shift > 62) th_shift = 62;
     th_mask = (1ULL << th_shift) - 1;
-    fprintf(stderr, "TRACE_HASH shift=%llu from=%llu to=%llu file=%s ref=%s\n",
+    fprintf(stderr, "TRACE_HASH shift=%llu from=%llu to=%llu stop=%llu exit=%d file=%s ref=%s\n",
             (unsigned long long)th_shift, (unsigned long long)th_from, (unsigned long long)th_to,
-            th_file, th_refname ? th_refname : "-");
+            (unsigned long long)th_stop, th_exit ? 1 : 0, th_file, th_refname ? th_refname : "-");
     static char th_alt[1024];
     if (th_refname && strcmp(th_refname, th_file) == 0) {   // never overwrite the reference
         snprintf(th_alt, sizeof(th_alt), "%s.cur", th_file);
         th_file = th_alt;
-        fprintf(stderr, "TRACE_HASH: FILE == REF, trace écrite dans %s\n", th_file);
+        fprintf(stderr, "TRACE_HASH: FILE == REF, trace written to %s\n", th_file);
     }
     char xpath[1024];
     th_fd = fopen(expandPathOr(th_file, xpath), "w");
     if (th_fd == NULL) {
-        fprintf(stderr, "TRACE_HASH: %s impossible à créer, sortie sur stderr\n", th_file);
+        fprintf(stderr, "TRACE_HASH: cannot create %s, output on stderr\n", th_file);
         th_fd = stderr;
     }
     if (th_refname) {
         th_ref = fopen(expandPathOr(th_refname, xpath), "r");
         if (th_ref == NULL)
-            fprintf(stderr, "TRACE_HASH: référence %s introuvable, pas de comparaison\n", th_refname);
+            fprintf(stderr, "TRACE_HASH: reference %s not found, no comparison\n", th_refname);
         th_ref_on = (th_ref != NULL);
     }
     th_ready = true;
 }
 
-static inline void th_mix(uint64_t v) {
-    th_h ^= v;
-    th_h *= 0x100000001b3ULL;
+// s84: per-instruction state hash in 4 independent FNV-1a lanes (two 32-bit values per
+// 64-bit step), combined into th_h only at check lines. One chain of 19 dependent
+// multiplies per instruction cost about a third of the run time; the lanes cut the
+// dependency to 3 multiplies. The h= values differ from the single-lane hash of the
+// references recorded before s84 (ref5): n, cyc, pc, sr and x= are unchanged.
+static uint64_t th_lane[4] = { 0xcbf29ce484222325ULL, 0x84222325cbf29ce4ULL, 0x9ce484222325cbf2ULL, 0x2325cbf29ce48422ULL };
+#define TH_P 0x100000001b3ULL
+static inline void th_lanes_mix(const MC680x0 *c) {
+    uint64_t l0 = th_lane[0], l1 = th_lane[1], l2 = th_lane[2], l3 = th_lane[3];
+    l0 = (l0 ^ c->PC ^ ((uint64_t)c->SR.sr << 32)) * TH_P;
+    l1 = (l1 ^ c->R[0].l ^ ((uint64_t)c->R[1].l << 32)) * TH_P;
+    l2 = (l2 ^ c->R[2].l ^ ((uint64_t)c->R[3].l << 32)) * TH_P;
+    l3 = (l3 ^ System.cycles) * TH_P;
+    l0 = (l0 ^ c->R[4].l ^ ((uint64_t)c->R[5].l << 32)) * TH_P;
+    l1 = (l1 ^ c->R[6].l ^ ((uint64_t)c->R[7].l << 32)) * TH_P;
+    l2 = (l2 ^ c->R[8].l ^ ((uint64_t)c->R[9].l << 32)) * TH_P;
+    l3 = (l3 ^ c->R[10].l ^ ((uint64_t)c->R[11].l << 32)) * TH_P;
+    l0 = (l0 ^ c->R[12].l ^ ((uint64_t)c->R[13].l << 32)) * TH_P;
+    l1 = (l1 ^ c->R[14].l ^ ((uint64_t)c->R[15].l << 32)) * TH_P;
+    th_lane[0] = l0; th_lane[1] = l1; th_lane[2] = l2; th_lane[3] = l3;
 }
 
 static void th_emit(const char *line) {
@@ -207,28 +348,28 @@ static void th_emit(const char *line) {
     char ref[512];
     th_line++;
     if (fgets(ref, sizeof(ref), th_ref) == NULL) {
-        fprintf(stderr, "TRACE_HASH: fin de la référence à la ligne %llu, aucune divergence\n",
+        fprintf(stderr, "TRACE_HASH: end of the reference at line %llu, no divergence\n",
                 (unsigned long long)th_line);
         th_ref_on = false;
+        th_line--;                                  // lines actually compared
+        th_finish(0, "PASS");
         return;
     }
     if (strcmp(ref, line) != 0) {
-        fprintf(stderr, "TRACE_HASH: divergence ligne %llu\n  ref : %s  cour: %s",
+        fprintf(stderr, "TRACE_HASH: divergence line %llu\n  ref : %s  cur : %s",
                 (unsigned long long)th_line, ref, line);
         fprintf(stderr, "TRACE_HASH: STOP\n");            // <- breakpoint here
         th_ref_on = false;
+        th_finish(1, "FAIL");
     }
 }
 
 void trace_hash_step(void) {
     if (!th_ready) th_config();
+    if (th_result >= 0) return;                 // decided: nothing more is written
     const MC680x0 *c = &System.Cpu;
     char line[512];
-    th_mix(c->PC);
-    th_mix(c->SR.sr);
-    for (int i = 0; i < 16; i++)
-        th_mix(c->R[i].l);
-    th_mix(System.cycles);
+    th_lanes_mix(c);
     ++th_n;
     if ((th_n >= th_from) && (th_n < th_to)) {
         char dis[256];
@@ -245,6 +386,7 @@ void trace_hash_step(void) {
         th_emit(line);
     }
     if ((th_n & th_mask) == 0) {
+        th_h = th_lane[0] ^ (th_lane[1] * 3) ^ (th_lane[2] * 5) ^ (th_lane[3] * 7);
         uint64_t hx = 0xcbf29ce484222325ULL;            // FPU, MMU, stacks: only at check points
         for (int i = 0; i < 8; i++) {
             hx = (hx ^ System.Fpu.X[i].m) * 0x100000001b3ULL;
@@ -261,7 +403,31 @@ void trace_hash_step(void) {
                  (unsigned long long)th_n, (unsigned long long)System.cycles,
                  c->PC, c->SR.sr, (unsigned long long)th_h, (unsigned long long)hx);
         th_emit(line);
+        if (th_until_hit && !th_ref_on)
+            th_finish(0, "UNTIL reached");
     }
+    if (th_stop && th_n >= th_stop) {
+        if (th_ref_on) {                        // comparing: did the reference end here too?
+            int ch = fgetc(th_ref);
+            if (ch == EOF) {
+                th_ref_on = false;
+                th_finish(0, "PASS");
+            } else {
+                ungetc(ch, th_ref);
+                fprintf(stderr, "TRACE_HASH: MVME_TRACE_STOP before the end of the reference\n");
+                th_finish(1, "FAIL (stop before the end of the reference)");
+            }
+        } else {
+            th_finish(0, "STOP reached");
+        }
+    }
+}
+#else
+int System_TraceResult(void) {
+    return -1;
+}
+void System_TraceConsole(char c) {
+    (void)c;
 }
 #endif
 //################
@@ -314,8 +480,20 @@ static int SDLCALL emu_main(void *arg) {
     int64_t  ticks_done = 0;                // PCC ticks produced since t_ref
     // display
     uint64_t m_t = now, m_c = System.cycles, m_s = System.stop_cycles, m_i = System.instructions;
+    // s84: MVME_TRACE_FAST, deterministic runs only (see TRACE_HASH above)
+    bool     no_pace = false;
+#ifdef TRACE_MODE
+    const char *fv = getenv("MVME_TRACE_FAST");
+    no_pace = (fv != NULL) && (atoi(fv) != 0);
+    if (no_pace)
+        fprintf(stderr, "TRACE_MODE: MVME_TRACE_FAST, no real-time pacing\n");
+#endif
 
     while (!emu_quit) {
+        if (System_TraceResult() >= 0) {    // s84: trace run decided, waiting for the quit
+            SDL_DelayNS(2000000);
+            continue;
+        }
         if (SDL_GetAtomicInt(&emu_pause_req)) {
             SDL_LockMutex(emu_lock);
             emu_paused = true;
@@ -398,7 +576,9 @@ static int SDLCALL emu_main(void *arg) {
         uint64_t ds = System.stop_cycles - s0;
         now = SDL_GetTicksNS();
 
-        if (!turbo) {
+        if (!turbo && no_pace) {
+            next = now;                             // s84: MVME_TRACE_FAST
+        } else if (!turbo) {
             next += EMU_SLICE_NS;
             if (next > now) {
                 SDL_DelayNS(next - now);
@@ -566,7 +746,11 @@ bool initSystemConfig(void) {
 #endif
     if (System.configName == NULL) {
         System.configName = malloc(1024);
-        if (!expandPath(CONFIG_FILE_DEFAULT, System.configName)) {
+        const char *env = getenv("MVME_CONFIG");    // s84: per-run configuration file
+        if (env && *env) {
+            if (!expandPath(env, System.configName))
+                snprintf(System.configName, 1024, "%s", env);
+        } else if (!expandPath(CONFIG_FILE_DEFAULT, System.configName)) {
             sprintf(System.configName, "%s", CONFIG_FILE_FALLBACK);
         }
     }
@@ -686,7 +870,13 @@ static bool readLine(FILE *fd, char *word, char *param) {
 // load (start-up, UI Load Config) and by the UI, whatever the config file says
 void System_TraceConfig(void) {
 #ifdef TRACE_MODE
+    // s84: only what would make a run non-deterministic is forced here; CPUFREQ, RAM,
+    // RAML, ROM banks, RTC_BASE, SERIAL_BAUD and the LINUX_* lines come from the
+    // configuration file of each reference (MVME_CONFIG), unless one of the TRACE_*
+    // overrides of build_options.h is defined.
+#ifdef TRACE_CPUFREQ
     System.freq = TRACE_CPUFREQ * 1000000;         // System.freq is in Hz
+#endif
     System.turbo = false;
 #ifdef TRACE_ROM_BANK1
     snprintf(System.romFile[0], sizeof(System.romFile[0]), "%s", TRACE_ROM_BANK1);
@@ -694,13 +884,18 @@ void System_TraceConfig(void) {
 #ifdef TRACE_ROM_BANK2
     snprintf(System.romFile[1], sizeof(System.romFile[1]), "%s", TRACE_ROM_BANK2);
 #endif
-    System.rtcBase = 0;                             // year base 1968, as for the reference
-    System.linuxBoot = false;                       // 147Bug boots (the reference)
-    System.fbWidth = 0;                             // no framebuffer
+#ifdef TRACE_RTC_BASE
+    System.rtcBase = (TRACE_RTC_BASE == 1968) ? 0 : TRACE_RTC_BASE;   // as the RTC_BASE line
+#endif
+    System.fbWidth = 0;                             // no framebuffer (host events)
     for (int i = 0; i < 7; i++)
         System.scsiMmap[i] = false;                 // disks in RAM: the images are never written
+#ifdef TRACE_RAM_KB
     System.size_ramIN = (DWORD)TRACE_RAM_KB * 1024u;
+#endif
+#ifdef TRACE_RAML_KB
     System.size_ramVMEL = (DWORD)TRACE_RAML_KB * 1024u;
+#endif
 #ifdef TRACE_SERIAL_BAUD
     System.serial_baud = TRACE_SERIAL_BAUD;
 #endif
@@ -710,8 +905,9 @@ void System_TraceConfig(void) {
         t[i]->isPseudo = false;
         t[i]->ptty[0] = 0;
     }
-    fprintf(stderr, "TRACE_MODE: %d MHz, RAM %u KB, VME RAM %u KB, turbo off, serials on SDL\n",
-            TRACE_CPUFREQ, (unsigned)TRACE_RAM_KB, (unsigned)TRACE_RAML_KB);
+    fprintf(stderr, "TRACE_MODE: %u MHz, RAM %u KB, VME RAM %u KB, serial %u baud, Linux boot %d, turbo off, serials on SDL\n",
+            (unsigned)(System.freq / 1000000), (unsigned)(System.size_ramIN / 1024),
+            (unsigned)(System.size_ramVMEL / 1024), (unsigned)System.serial_baud, System.linuxBoot ? 1 : 0);
 #endif
 }
 
@@ -728,6 +924,7 @@ bool loadSystemConfig(char *name) {
             System.scsiMmap[i] = false;             // no SCSIMODE line: RAM copies
         Net_ConfigDefaults();                       // no NET_xxx line: net.h defaults
         Linux_ConfigDefaults();                     // no LINUX_xxx line: build_options.h defaults
+        System.rtcFixedDate = 0;                    // no RTC_FIXED_DATE line: RTC_FIXED of build_options.h
         static char lunPath[7][1024];               // LUNn lines: images loaded after the whole file is read
         bool lunSeen[7] = { false };                // (SCSIMODE may come after them)
         char word[1024];
@@ -758,6 +955,17 @@ bool loadSystemConfig(char *name) {
                     int b = atoi(param);
                     if (b >= 1900 && b <= 2099) System.rtcBase = (b == 1968) ? 0 : b;
                     else fprintf(stderr, "RTC_BASE %s ignored (1900..2099)\n", param);
+                } else if (strcmp("RTC_FIXED_DATE", word) == 0) {  // s84: start date of RTC_FIXED builds
+                    // seconds since 1970 (UTC), or YYYY-MM-DD (00:00 UTC); only used with RTC_FIXED
+                    int y, mo, d;
+                    if (sscanf(param, "%d-%d-%d", &y, &mo, &d) == 3) {
+                        struct tm t = { 0 };
+                        t.tm_year = y - 1900; t.tm_mon = mo - 1; t.tm_mday = d;
+                        System.rtcFixedDate = (long long)timegm(&t);
+                    } else {
+                        System.rtcFixedDate = atoll(param);
+                    }
+                    if (System.rtcFixedDate < 0) System.rtcFixedDate = 0;
                 } else if (strcmp("LINUX_BOOT", word) == 0) {  // s82: Linux at every reset, no 147Bug
                     System.linuxBoot = atoi(param) ? true : false;
                 } else if (strcmp("LINUX_KERNEL", word) == 0) {
@@ -921,6 +1129,10 @@ bool saveSystemConfig(char *name) {
 
         fprintf(fd, "# MK48T02 year base: 1968 (NetBSD/mvme68k), 1970 (Linux), 1900 (OS-9), or any year\n");
         fprintf(fd, "RTC_BASE %d\n", System.rtcBase ? System.rtcBase : 1968);
+        if (System.rtcFixedDate) {                  // s84: only for RTC_FIXED / TRACE_MODE builds
+            fprintf(fd, "# start date of the clock in RTC_FIXED / TRACE_MODE builds (seconds since 1970, UTC)\n");
+            fprintf(fd, "RTC_FIXED_DATE %lld\n", System.rtcFixedDate);
+        }
 
         fprintf(fd, "# Linux loader: LINUX_BOOT 1 = Linux at every reset without 147Bug; kernel = vmlinux\n");
         fprintf(fd, "# (uncompressed ELF); initrd or none; LINUX_CMDLINE takes the rest of the line;\n");
@@ -1006,12 +1218,12 @@ void System_Reset(void) {
     Cpu30_Reset();
     Lance_Reset();
     Scsi_Reset();
-#ifndef TRACE_MODE
-    if (System.linuxBoot || System.linuxBootOnce) { // s80 / s82: Linux at reset, without 147Bug
+    // s80 / s82: Linux at reset, without 147Bug. s84: also in TRACE_MODE (Linux reference),
+    // LINUX_BOOT now comes from the reference's configuration file
+    if (System.linuxBoot || System.linuxBootOnce) {
         System.linuxBootOnce = false;
         Linux_DirectBoot();
     }
-#endif
 }
 
 // full reset from the UI (RESET, memory size, FPU, Load Config): to be called with

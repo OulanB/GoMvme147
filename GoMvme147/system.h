@@ -139,6 +139,8 @@ typedef struct {
     char        romFile[2][1024];               // ROM_BANK1 / ROM_BANK2 lines (as written, "" = empty bank)
     BYTE        *rom[2];                        // 2 MB bank buffers (bus.c), NULL = empty bank (reads FF)
     bool        sysreset_req;                   // VMEchip SRESET written: board reset after the slice
+    long long   rtcFixedDate;                   // s84: RTC_FIXED_DATE line, start date of an RTC_FIXED build
+                                                // (seconds since 1970, UTC), 0 = RTC_FIXED of build_options.h
     int         rtcBase;                        // MK48T02 year base, RTC_BASE line: 0 (= 1968, NetBSD), 1970 (Linux), 1900 (OS-9)...
     bool        cfgRuntime;                     // loadSystemConfig while running (UI Load Config)
     char        scsiNextPath[7][1024];          // image of a lun whose type changes (taken into account at restart)
@@ -171,6 +173,8 @@ bool initSystemConfig(void);
 void System_Reset(void);
 void System_Restart(void);                  // new RAM (current sizes) + Io_Patch + System_Reset, emulation paused
 void System_TraceConfig(void);              // TRACE_MODE: frozen configuration (build_options.h)
+int  System_TraceResult(void);              // s84: -1 running, else exit code (MVME_TRACE_EXIT)
+void System_TraceConsole(char c);           // s84: console output, for MVME_TRACE_UNTIL
 
 // for config
 bool expandPath(const char *path, char *expand);

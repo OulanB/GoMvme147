@@ -239,6 +239,10 @@ static void update_title(Uint64 ticks) {
 SDL_AppResult SDL_AppIterate(void *appstate) {
     Uint64 ticks = SDL_GetTicks();
 
+    int tr = System_TraceResult();                  // s84: MVME_TRACE_EXIT, run decided
+    if (tr >= 0)
+        return tr == 0 ? SDL_APP_SUCCESS : SDL_APP_FAILURE;
+
     static Uint64 dbgTicks = 0;
     if (ticks >= dbgTicks) {                        // debugger window: 25 Hz
         dbgTicks = ticks + 40;
