@@ -31,14 +31,6 @@
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
-		0930750430C980E70089F529 /* Exceptions for "Docs" folder in "GoMvme147" target */ = {
-			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
-			membershipExceptions = (
-				Example01.jpg,
-				mktape.py,
-			);
-			target = 09AEB7C6308A46E400897C69 /* GoMvme147 */;
-		};
 		09AEB814308B368700897C69 /* Exceptions for "GoMvme147" folder in "GoMvme147" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
@@ -59,9 +51,6 @@
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		0930746E30C96A800089F529 /* Docs */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
-			exceptions = (
-				0930750430C980E70089F529 /* Exceptions for "Docs" folder in "GoMvme147" target */,
-			);
 			path = Docs;
 			sourceTree = "<group>";
 		};
@@ -128,7 +117,6 @@
 			buildRules = (
 			);
 			fileSystemSynchronizedGroups = (
-				0930746E30C96A800089F529 /* Docs */,
 				09AEB7C9308A46E400897C69 /* GoMvme147 */,
 			);
 			name = GoMvme147;
