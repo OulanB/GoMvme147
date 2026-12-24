@@ -1,0 +1,62 @@
+From 385f6f6695eab4ae14a2aaae67e69a8fb87820ad Mon Sep 17 00:00:00 2001
+From: GoMvme147 <olivier.2.smet@gmail.com>
+Date: Wed, 23 Dec 2026 21:49:48 +0100
+Subject: [PATCH 12/14] m68k: load the 68030 CRP from the stack in
+ MULTIPROCESSOR kernels
+
+mmu_load_urp51() stores the new root pointer in the global protorp, then
+loads the CRP from there, as PMOVE only takes a memory operand.  When two
+CPUs switch address spaces at the same time, one of them can load the root
+pointer of the other, and its process then runs in the wrong address space.
+
+Seen on a 68030 (emulated MVME147, 4 CPUs): random SIGSEGV and SIGILL in
+user programs, about once in 500 fork + exec.  With 16 CPUs, sh died at
+every boot.
+
+Build the operand on the stack instead.  The 68040 and 68060 load a
+register and are not concerned.
+
+Assisted-by: Claude:claude-opus-5-6
+---
+ sys/arch/m68k/m68k/mmu_subr.s | 13 +++++++++++++
+ 1 file changed, 13 insertions(+)
+
+diff --git a/sys/arch/m68k/m68k/mmu_subr.s b/sys/arch/m68k/m68k/mmu_subr.s
+index 81b3ce7..9d8d5fa 100644
+--- a/sys/arch/m68k/m68k/mmu_subr.s
++++ b/sys/arch/m68k/m68k/mmu_subr.s
+@@ -82,6 +82,7 @@
+  */
+ 
+ #include "opt_m68k_arch.h"
++#include "opt_multiprocessor.h"
+ 
+ #include <machine/asm.h>
+ 
+@@ -115,11 +116,23 @@ GLOBAL(mmu_tt30)
+ 
+ 	.text
+ ENTRY_NOPROFILE(mmu_load_urp51)
++#ifdef MULTIPROCESSOR
++	/*
++	 * PMOVE only loads the CRP from memory: from our stack, as protorp
++	 * is shared by all the CPUs (only its first word is constant).
++	 */
++	movl	%sp@(4),%sp@-		| root table PA argument
++	movl	_C_LABEL(protorp),%sp@-	| CRP prototype
++	pflusha				| flush ATC
++	pmove	%sp@,%crp		| load CRP register
++	addql	#8,%sp
++#else
+ 	movl	%sp@(4),%d0		| get root table PA argument
+ 	lea	_C_LABEL(protorp),%a0	| CRP prototype
+ 	movl	%d0,%a0@(4)		| set new root table PA
+ 	pflusha				| flush ATC
+ 	pmove	%a0@,%crp		| load CRP register
++#endif
+ 	movl	#CACHE_CLR,%d0
+ 	movc	%d0,%cacr		| invalidate caches
+ 	rts
+-- 
+2.43.0
+

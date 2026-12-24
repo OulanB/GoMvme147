@@ -1,0 +1,40 @@
+From a67167e84c88d283acb446c9fd9ee8566f3bea1e Mon Sep 17 00:00:00 2001
+From: GoMvme147 <olivier.2.smet@gmail.com>
+Date: Wed, 23 Dec 2026 21:49:49 +0100
+Subject: [PATCH 13/14] m68k pmap (MULTIPROCESSOR): no pv entry before
+ pmap_init()
+
+pmap_enter() allocates a pv entry in advance, from a pool that only exists
+after pmap_init().  mvme68k maps the message buffer with pmap_enter()
+before that, and dies before the first console message.
+
+No page is managed that early, so no pv entry is needed: do not allocate
+one until pmap_initialized is set.
+
+Assisted-by: Claude:claude-opus-5-6
+---
+ sys/arch/m68k/m68k/pmap_motorola.c | 8 ++++++--
+ 1 file changed, 6 insertions(+), 2 deletions(-)
+
+diff --git a/sys/arch/m68k/m68k/pmap_motorola.c b/sys/arch/m68k/m68k/pmap_motorola.c
+index f333ce7..cafc071 100644
+--- a/sys/arch/m68k/m68k/pmap_motorola.c
++++ b/sys/arch/m68k/m68k/pmap_motorola.c
+@@ -4180,8 +4180,12 @@ pmap_enter(pmap_t pmap, vaddr_t va, paddr_t pa, vm_prot_t prot, u_int flags)
+ 	vaddr_t ptab = 0;
+ 	int error;
+ 
+-	/* (a pool that grows needs pmap_klock: allocate before locking) */
+-	struct pv_entry *pv = pmap_alloc_pv();
++	/*
++	 * (a pool that grows needs pmap_klock: allocate before locking)
++	 * No pool, and no managed page, before pmap_init(): some ports map
++	 * the message buffer with pmap_enter().
++	 */
++	struct pv_entry *pv = pmap_initialized ? pmap_alloc_pv() : NULL;
+ 
+ 	if (pmap == pmap_kernel()) {
+ 		pmap_op_begin(&po, pmap, PMOP_ENTER);
+-- 
+2.43.0
+

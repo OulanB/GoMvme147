@@ -1,0 +1,56 @@
+From 8802cafecfdf6ea8c8ed8b655fa4fbf50d021ab5 Mon Sep 17 00:00:00 2001
+From: GoMvme147 <olivier.2.smet@gmail.com>
+Date: Wed, 23 Dec 2026 21:49:49 +0100
+Subject: [PATCH 14/14] m68k pmap (MULTIPROCESSOR): 68040 cache ops only on a
+ 68040 or 68060
+
+pmap_changebit() calls DCFP() and ICPP() without a condition in its
+MULTIPROCESSOR version.  They only exist for the 68040 and 68060, so a
+kernel for the 68030 alone does not link.
+
+Use the same conditions as the version for one CPU.
+
+Assisted-by: Claude:claude-opus-5-6
+---
+ sys/arch/m68k/m68k/pmap_motorola.c | 13 +++++++++++--
+ 1 file changed, 11 insertions(+), 2 deletions(-)
+
+diff --git a/sys/arch/m68k/m68k/pmap_motorola.c b/sys/arch/m68k/m68k/pmap_motorola.c
+index cafc071..7d31ea9 100644
+--- a/sys/arch/m68k/m68k/pmap_motorola.c
++++ b/sys/arch/m68k/m68k/pmap_motorola.c
+@@ -3325,7 +3325,10 @@ pmap_changebit(paddr_t pa, pt_entry_t set, pt_entry_t mask)
+ 	struct pv_entry *pv;
+ 	pt_entry_t *pte, opte;
+ 	u_int backoff = 1;
+-	bool r, flushed = false;
++	bool r;
++#if defined(M68040) || defined(M68060)
++	bool flushed = false;
++#endif
+ 	int s, ps;
+ 
+ 	r = false;
+@@ -3349,12 +3352,18 @@ pmap_changebit(paddr_t pa, pt_entry_t set, pt_entry_t mask)
+ 			 * If we are changing caching status or protection
+ 			 * make sure the caches are flushed (but only once).
+ 			 */
+-			if (!flushed && ((set == PG_RO) ||
++#if defined(M68040) || defined(M68060)
++			if (!flushed &&
++#if defined(M68020) || defined(M68030)
++			    (mmutype == MMU_68040) &&
++#endif
++			    ((set == PG_RO) ||
+ 			     (set & PG_CMASK) || (mask & PG_CMASK) == 0)) {
+ 				flushed = true;
+ 				DCFP(pa);
+ 				ICPP(pa);
+ 			}
++#endif
+ 			opte = pmap_pte_update(pte, set, mask);
+ 			/* a new right needs no shootdown */
+ 			if ((opte & ~mask) != 0 ||
+-- 
+2.43.0
+
