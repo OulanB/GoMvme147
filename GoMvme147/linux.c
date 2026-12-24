@@ -160,7 +160,7 @@ static size_t build_relay(BYTE *p, DWORD src, DWORD dst, DWORD nlongs, DWORD sp,
 //  Linux_Stage
 // ----------------------------------------------------------------------------
 bool Linux_Stage(DWORD *relay, char *msg, size_t len) {
-    MC680x0 *cpu = &System.Cpu;
+    MC680x0 *cpu = &CPU0->Cpu;
     BYTE *elf = NULL, *ird = NULL;
     size_t esize = 0, isize = 0;
     bool ok = false;
@@ -352,7 +352,7 @@ void Linux_DirectBoot(void) {
         fprintf(stderr, "%s\nlinux: direct boot failed, 147Bug starts\n", msg);
         return;
     }
-    System.Cpu.PC = relay;                              // relay: SR $2700, caches off, copy, jmp
+    CPU0->Cpu.PC = relay;                              // relay: SR $2700, caches off, copy, jmp
     fprintf(stderr, "linux: direct boot (no 147Bug), relay at %08X\n", relay);
 }
 

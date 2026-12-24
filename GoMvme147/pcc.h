@@ -295,6 +295,7 @@ void Pcc_Write(int reg, BYTE data);
 BYTE Pcc_Read(int reg);
 
 void Pcc_DoTimers(int cycles);
+uint64_t Pcc_CyclesToEvent(void);              // s88 (B1): cycles from now (tcycles) to the next timer overflow, ~0 if none
 
 // vector supplied during the IACK of a serial interrupt:
 // PCC_ZSEXTERN (bit 4 of register 0x26) = 1 -> the PCC supplies vecbase | 3, otherwise the SCC

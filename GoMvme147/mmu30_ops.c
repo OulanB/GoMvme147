@@ -20,35 +20,35 @@ static BYTE __PmoveIsize[] = {
 //
 // 030 MMU opcodes old
 //
-static void _OP30_pflusha(const OP *ope) {    // no ea needed
-    Mmu30_AtcFlushAll();
+static void _OP30_pflusha(CPU30 *c30, const OP *ope) {    // no ea needed
+    Mmu30_AtcFlushAll(c30);
 }
-static void _OP30_pflushFc(const OP *ope) {    // no ea needed
+static void _OP30_pflushFc(CPU30 *c30, const OP *ope) {    // no ea needed
     WORD pop = cpu->lastPop;
-    Mmu30_AtcFlush(Mmu30_DecodeFc(pop), (pop >> 5) & 7, false, 0);
+    Mmu30_AtcFlush(c30, Mmu30_DecodeFc(c30, pop), (pop >> 5) & 7, false, 0);
 }
-static void _OP30_pflushFcEa(const OP *ope) {    // ea in eas
+static void _OP30_pflushFcEa(CPU30 *c30, const OP *ope) {    // ea in eas
     WORD pop = cpu->lastPop;
-    Mmu30_AtcFlush(Mmu30_DecodeFc(pop), (pop >> 5) & 7, true, cpu->s.addr.l);
+    Mmu30_AtcFlush(c30, Mmu30_DecodeFc(c30, pop), (pop >> 5) & 7, true, cpu->s.addr.l);
 }
-static void _OP30_pload(const OP *ope) {    // ea in eas, no read
+static void _OP30_pload(CPU30 *c30, const OP *ope) {    // ea in eas, no read
     WORD pop = cpu->lastPop;
-    Mmu30_Load(Mmu30_DecodeFc(pop), cpu->s.addr.l, (pop & 0x0200) ? false : true);
+    Mmu30_Load(c30, Mmu30_DecodeFc(c30, pop), cpu->s.addr.l, (pop & 0x0200) ? false : true);
 }
-static void _OP30_pmoveReg(const OP *ope) {    // ea in eas, be carefull, deal with different access
+static void _OP30_pmoveReg(CPU30 *c30, const OP *ope) {    // ea in eas, be carefull, deal with different access
     cpu->wead = true;                  // then do the write
     cpu->result.l = cpu->s.data.l;
     cpu->result2.l = cpu->s.data2.l;
 //    fprintf(stderr, "P30MOVE Preg, Ea\n");
 }
 
-static void _OP30_pmoveEa(const OP *ope) {    // ea in eas, be carefull, deal with different access
+static void _OP30_pmoveEa(CPU30 *c30, const OP *ope) {    // ea in eas, be carefull, deal with different access
 //    fprintf(stderr, "P30MOVE Ea, Preg\n");
     cpu->result.l = cpu->s.data.l;
     cpu->result2.l = cpu->s.data2.l;
 }
 
-static void _OP30_ptest(const OP *ope) {    // ea in eas
+static void _OP30_ptest(CPU30 *c30, const OP *ope) {    // ea in eas
     WORD pop = cpu->lastPop;
     BYTE fc = 0;
     if (pop & 0x0010) {
@@ -69,7 +69,7 @@ static void _OP30_ptest(const OP *ope) {    // ea in eas
         cpu->vector = 11;       // line F
         return;
     }
-    DWORD res = Mmu30_Test(fc, level, cpu->s.addr.l, (pop & 0x0200) ? 0 : 1);
+    DWORD res = Mmu30_Test(c30, fc, level, cpu->s.addr.l, (pop & 0x0200) ? 0 : 1);
     if (reg > 7) {
         cpu->R[reg].l = res;
     }
@@ -205,12 +205,12 @@ void Mmu30_DecodeOp0(WORD op, OPP0 *opp) {
 
 // General PMMU instructions (F000-F03F) in fast format: dedicated path copied from the old
 // Cpu30_DoOp, then execution with variable EAs (doEa30/writeEa30) with the flags
-// derived from the extension word (opp->ea) and no longer read from OP. Return: System.bus /
+// derived from the extension word (opp->ea) and no longer read from OP. Return: cpu->bus /
 // cpu->vector tested by doOp30; failed read of the extension word -> cpu->excPre.
-void _QOP_pmmu0(const OP *ope) {
+void _QOP_pmmu0(CPU30 *c30, const OP *ope) {
     (void)ope;
-    fetch30((BYTE *) &cpu->lastPop);                      // read pmmu opcode
-    if (System.bus != BUS_OK) { cpu->excPre = true; return; }          // inc not done, no corrections
+    fetch30(c30, (BYTE *) &cpu->lastPop);                      // read pmmu opcode
+    if (cpu->bus != BUS_OK) { cpu->excPre = true; return; }          // inc not done, no corrections
     cpu->opp = &__opsp_0[cpu->lastPop];                     // get pmmu complement (read-only)
     if (!((cpu->opp->vector == 8) && cpu->SR.S) && (cpu->opp->vector != 0)) {   // privileged outside supervisor, or F line
         cpu->vector = cpu->opp->vector;
@@ -253,7 +253,7 @@ void _QOP_pmmu0(const OP *ope) {
             break;
     }
     px->op = cpu->opp->opp;
-    System.dcycles += (SDWORD) cpu->opp->cycles;                 // all ok, add some cycles ;)
+    cpu->dcycles += (SDWORD) cpu->opp->cycles;                 // all ok, add some cycles ;)
 
     // execution: case 0, 1 (and others): a single EA (sd), not read; case 2, 3: two EAs,
     // source read, destination not read and written (same values as the old copy of OP)
@@ -261,32 +261,32 @@ void _QOP_pmmu0(const OP *ope) {
     const BYTE pea = cpu->opp->ea;
     if ((pea != 2) && (pea != 3)) {                             // a single EA
         if (px2->eas.imode != EA_NONE) {
-            doEa30(&px2->eas, &cpu->s, !(cpu->wead), false);
-            if (System.bus != BUS_OK) return;
+            doEa30(c30, &px2->eas, &cpu->s, !(cpu->wead), false);
+            if (cpu->bus != BUS_OK) return;
         }
-        px2->op(px2);
-        if (System.bus != BUS_OK) return;
+        px2->op(c30, px2);
+        if (cpu->bus != BUS_OK) return;
         if (cpu->vector != 0) return;
         if (cpu->wead) {
-            writeEa30(&px2->eas, &cpu->s);                      // with inc
-            if (System.bus != BUS_OK) return;
+            writeEa30(c30, &px2->eas, &cpu->s);                      // with inc
+            if (cpu->bus != BUS_OK) return;
         }
     } else {                                                    // deux EA
         if (px2->eas.imode != EA_NONE) {
-            doEa30(&px2->eas, &cpu->s, true, true);             // with inc
-            if (System.bus != BUS_OK) return;
+            doEa30(c30, &px2->eas, &cpu->s, true, true);             // with inc
+            if (cpu->bus != BUS_OK) return;
         }
         if (px2->ead.imode != EA_NONE) {
-            doEa30(&px2->ead, &cpu->d, !(cpu->wead), false);    // inc if no write back
-            if (System.bus != BUS_OK) return;
+            doEa30(c30, &px2->ead, &cpu->d, !(cpu->wead), false);    // inc if no write back
+            if (cpu->bus != BUS_OK) return;
         }
-        px2->op(px2);
-        if (System.bus != BUS_OK) return;
+        px2->op(c30, px2);
+        if (cpu->bus != BUS_OK) return;
         if (cpu->vector != 0) return;
         if (cpu->wead) {
-            writeEa30(&px2->ead, &cpu->d);                      // do inc
+            writeEa30(c30, &px2->ead, &cpu->d);                      // do inc
             if (cpu->vector != 0) return;
-            if (System.bus != BUS_OK) return;
+            if (cpu->bus != BUS_OK) return;
         }
     }
 }

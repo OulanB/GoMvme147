@@ -9,6 +9,7 @@ An emulator of the Motorola MVME147 VME board, built from an old (~10 years old)
 ## What is emulated
 
 - 68030, optimized with Claude's help: up to 500-600 MHz equivalent in turbo on an M4 Max. No real cache (some 147Bug cache tests fail).
+- Several 68030 (up to 16, option): one host thread per CPU, for a NetBSD kernel with MULTIPROCESSOR. With 12 CPUs on an M4 Max, NetBSD builds its GENERIC kernel in 12 minutes. With one CPU (default) the board is a standard MVME147. See [several CPUs](Docs/smp.md).
 - 68881 / 68882 FPU in exact extended precision (transcendental functions through host doubles).
 - MMU with table walks, ATC and transparent translation.
 - PCC (timers, interrupts, SCSI DMA), VMEchip (partial). VME RAM up to 3 GB, cached so there is no penalty for NetBSD.
@@ -17,7 +18,7 @@ An emulator of the Motorola MVME147 VME board, built from an old (~10 years old)
 - MK48T02 RTC and BRAM, synchronised with the host clock (year base for NetBSD, Linux or OS-9).
 - Am7990 LANCE Ethernet on libslirp, configured like QEMU's user network: `ssh -p 2222 user@localhost`, `scp -P 2222 …` from the host, remote X display.
 - Virtual framebuffer, keyboard and mouse, compatible with [Em68030](https://github.com/hha0x617/Em68030-Guest-NetBSD) (NetBSD wscons / X11, Linux fbcon / X11).
-- Built-in debugger: breakpoints, watchpoints, kernel symbols, I/O, MMU and FPU views.
+- Built-in debugger: breakpoints, watchpoints, kernel symbols, I/O, MMU and FPU views; snapshots of the whole machine.
 - Deterministic regression run: `tools/regress.sh` replays reference boots (NetBSD, OS-9, Linux) headless and compares a per-instruction trace hash.
 
 ## Building
@@ -45,7 +46,8 @@ Guide: [Docs/Netbsd11.1/Install.txt](Docs/Netbsd11.1/Install.txt), the wiki, and
 - The 11.1 GENERIC kernel has a race in the serial driver at boot (fixed upstream for the next release): boot it with the serial ports at 1200 baud (`SERIAL_BAUD 1200`), or use a patched kernel.
 - RAM: up to 768 MB with 4 KB pages, 1536 MB with 8 KB pages (kernel change), 3 GB and more with the [kernel patch](Docs/netbsd-3gb-8k-patch.md) (otherwise the LANCE buffers cannot be allocated).
 - Kernel patches for the framebuffer, mouse and keyboard as a classic wscons: [Docs/Netbsd11.1/FrameBufferPatches](Docs/Netbsd11.1/FrameBufferPatches/); X11R7 with the framebuffer: [framebuffer guide](Docs/framebuffer.md).
-- Patched kernels ([LINK](https://drive.google.com/file/d/1htGGnGbQGTyjnjATQKfy1WrrTLyJd5Lz/view?usp=sharing)): serial patch (all serial speeds), framebuffer patch, 4 KB or 8 KB pages.
+- Patched kernels ([LINK](https://drive.google.com/file/d/1htGGnGbQGTyjnjATQKfy1WrrTLyJd5Lz/view?usp=sharing)): serial patch (all serial speeds), framebuffer patch, 4 KB or 8 KB pages, and the SMP kernel (O2SFB.MP).
+- SMP kernel: [port of NetBSD MULTIPROCESSOR to mvme68k](Docs/netbsd-smp-port.md), based on [virt68k-smp](https://github.com/MelkhiorVintageComputing/virt68k-smp) by Romain Dolbeau; example configuration: [netbsdSMP.config](Docs/configs/netbsdSMP.config).
 - Configuration file for the install given in [Docs/Netbsd11.1](Docs/Netbsd11.1/) (create a 300 MB disk image for a minimal install).
 - For the wscons console add `wscons=YES` in /etc/rc.conf, see etc_ttys.txt for the ttys configuration.
 - For copy / paste through the pty, add `kern.tty.qsize=16384` in /etc/sysctl.conf and hardware flow control (`rtscts`) on the console.

@@ -38,7 +38,8 @@ bool Dbg_AfterOp(bool wasStopped);          // true: stop after it (steps done, 
 extern volatile bool dbg_watch_on;          // at least one watchpoint
 void Dbg_Watch(DWORD la, BYTE s, bool write, const BYTE *data);   // data: a[0] = least significant byte
 bool Dbg_WatchGranule(DWORD la, DWORD len); // true: granule watched (page cache entry marked)
-void Mem30_WatchUpdate(void);               // mem30.c: watchpoints changed, mark / unmark the cache
+extern CPU30 *Dbg_Cpu;                      // s96: CPU shown (registers, code and memory through its MMU)
+void Mem30_WatchUpdate(CPU30 *c30);               // mem30.c: watchpoints changed, mark / unmark the cache
 
 // main thread
 void Dbg_Toggle(void);                      // open / close the debugger window (F10)

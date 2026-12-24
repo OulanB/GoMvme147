@@ -12,6 +12,8 @@
 #include <stdint.h>
 #include <stdbool.h>
 
+typedef struct CPU30 CPU30;                 // s93: one emulated CPU (system.h)
+
 typedef uint64_t QWORD;
 typedef int64_t SQWORD;
 typedef int32_t SDWORD;

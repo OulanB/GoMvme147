@@ -19,6 +19,7 @@
 #include <sys/time.h>
 
 #include "system.h"
+#include "snapshot.h"
 #include "net.h"
 
 // NET_OFF is set in build_options.h (directly or through TRACE_MODE).
@@ -555,4 +556,11 @@ void Net_RxPump(void) {
         if (r > 0) return;                  // one frame at a time (receive duration)
         // r < 0: frame ignored (receiver off, filter) -> next one
     }
+}
+
+// s94: the connections of the host side are not part of a snapshot; frames received for the
+// previous guest are dropped
+void Net_Snapshot(SNAP *s) {
+    if (Snapshot_Mode(s) == SNAP_LOAD)
+        rxq_head = rxq_count = 0;
 }

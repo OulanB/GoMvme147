@@ -24,6 +24,7 @@
 #include <string.h>
 
 #include "system.h"
+#include "snapshot.h"
 #include "serial.h"
 
 // #define DEBUG_TX_TIME
@@ -388,6 +389,7 @@ static QWORD scc_char_cycles(void)
 static void scc_kick(void)
 {
     System.Io.Serials_next = 0;
+    System.Io.next_event = 0;           // s88 (B1): also lower the single device deadline
 }
 
 static void deadline_min(QWORD *next, QWORD t)
@@ -1227,4 +1229,11 @@ void Serials_Do(void)
     }
     System.Io.Serials_next = next;
     scc_busy = busy;
+}
+
+// s94: snapshot (the registers are in the SERIAL structures)
+void Serials_Snapshot(SNAP *s) {
+    struct { int level; int busy; } v = { scc_shared_level, scc_busy };
+    Snapshot_Data(s, "SCC", &v, sizeof(v));
+    if (Snapshot_Mode(s) == SNAP_LOAD) { scc_shared_level = v.level; scc_busy = v.busy != 0; }
 }

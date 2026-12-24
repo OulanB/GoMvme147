@@ -14,6 +14,7 @@
 #include <signal.h>
 
 #include "system.h"
+#include "snapshot.h"
 #include "net.h"
 
 static SDL_Window *window = NULL;                   // terminal window
@@ -124,6 +125,13 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[]) {
 
     Io_Patch();
     System_Reset();
+
+    const char *snap = getenv("MVME_SNAPSHOT");         // s94: start from a snapshot (debugger: snap load)
+    if (snap && *snap) {
+        char m[1400];
+        if (!Snapshot_Load(snap, m, sizeof(m)))
+            return SDL_APP_FAILURE;                     // message on stderr
+    }
 
     if (System.symFile[0])
         Dbg_LoadSymbols(System.symFile);            // debugger: SYMBOLS line of the configuration

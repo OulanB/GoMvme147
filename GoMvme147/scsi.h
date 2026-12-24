@@ -82,7 +82,7 @@ typedef struct {
     DWORD       timeout;
 
     bool        active;         // a timer (delay, timeout, dev[].timer) may be armed:
-                                // Cpu30_RunFor() only calls Scsi_DoTimer() if true
+                                // Io_Service() only calls Scsi_DoTimer() if true
 
     SCSI_BUS    bus;            // bus with devices included
 } SCSI;
@@ -105,6 +105,7 @@ bool Scsi_SetDevices(const char *param);
 bool Scsi_LoadDevice(int lun, const char *name);
 bool Scsi_SaveDevice(int lun);
 bool Scsi_DeviceMmap(int lun);   // image mapped on its file (SCSIMODE 1), false: RAM copy, tape or none
+const char *Scsi_SnapshotFile(int lun);             // s94b: disk of a loaded snapshot, or NULL
 void Scsi_Close(void);            // end of the program: mapped disks written back and unmapped, tapes closed
 char *Scsi_PathPtr(int lun, bool name);
 int  Scsi_DeviceType(int lun);  // type of the attached device (SCSIBUS code): 0 none, 1 disk, 2 cdrom, 3 tape

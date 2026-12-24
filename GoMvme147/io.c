@@ -6,6 +6,7 @@
 //
 
 #include "system.h"
+#include "snapshot.h"
 
 #include <time.h>
 #include <string.h>
@@ -78,10 +79,12 @@ enum {
 // reference whose disk has files dated after RTC_FIXED).
 
 // clock reference time, in ms
+#ifdef RTC_FIXED
+static uint64_t c_last = 0;                     // System.cycles at the last call
+static uint64_t ms = 0, rem = 0;                // accumulated emulated time (ms + remainder in cycles*1000)
+#endif
 static uint64_t rtc_now_ms(void) {
 #ifdef RTC_FIXED
-    static uint64_t c_last = 0;                 // System.cycles at the last call
-    static uint64_t ms = 0, rem = 0;            // accumulated emulated time (ms + remainder in cycles*1000)
     uint64_t c = System.cycles;
     uint64_t f = System.freq_eff ? System.freq_eff : 1;
     if (c > c_last) {                           // monotonic even if freq_eff changes
@@ -384,7 +387,7 @@ void Io_Init(IO *ptr) {
     Io->int_il[IO_INT_SIGHP]  = 5;
     Io->int_il[IO_INT_SYSFAIL]= 6;
     Io->int_il[IO_INT_WPBERR] = 7;
-    Io->irq_dirty = true;       //    Io_Irq_Changed();
+    Io_IrqChanged();
     if ((Io->bram[0x778] & 0xF0) != 0x20) {
         Io->bram[0x778] = 0x21;
         Io->bram[0x779] = 0x47;
@@ -420,7 +423,7 @@ void Io_Reset(void) {
         Io->int_prev_level[i] = false;
         Io->int_enable[i] = false;                  // PCC / VMEchip masks set to 0
     }
-    Io_raj_Vect_Base();                             // irq_dirty
+    Io_raj_Vect_Base();                             // and Io_IrqChanged()
 }
 
 void Io_raj_Vect_Base(void) {
@@ -436,17 +439,122 @@ void Io_raj_Vect_Base(void) {
     Io->int_vector[IO_INT_TIMER2]   = Io->Pcc.r.int_vect_base.b | 0x9;
     Io->int_vector[IO_SOFT_1]       = Io->Pcc.r.int_vect_base.b | 0xA;
     Io->int_vector[IO_SOFT_2]       = Io->Pcc.r.int_vect_base.b | 0xB;
-    Io->irq_dirty = true;       // Io_Irq_Changed();
+    Io_IrqChanged();
 }
 
 void Io_Clock_Sync(void) {
     clock_sync();
 }
 
+// s94: snapshot. The registers of the MK48T02 are in the IO structure: the clock goes on from the
+// date of the snapshot. With RTC_FIXED the emulated time counters are saved too.
+void Io_Snapshot(SNAP *s) {
+#ifdef RTC_FIXED
+    uint64_t v[3] = { c_last, ms, rem };
+    if (Snapshot_Optional(s, "RTCFIX", v, sizeof(v)) && Snapshot_Mode(s) == SNAP_LOAD) {
+        c_last = v[0]; ms = v[1]; rem = v[2];
+        return;
+    }
+#endif
+    if (Snapshot_Mode(s) == SNAP_LOAD)
+        Io->clk_last = rtc_now_ms();            // time base of this process
+}
+
 static bool serial1change = false;
 static bool serial2change = false;
 
+//################
+// s88 (B1): device time. Before s88 the loop added the cycles of each instruction to the
+// PCC (tcycles) and LANCE (acc) counters and compared three deadlines after every
+// instruction. Now it compares System.cycles with one deadline, next_event; the PCC and
+// LANCE counters are brought up to date here, at the same points as before for everything
+// the guest can observe:
+// - after an instruction that reaches next_event (Io_Service: same order PCC, LANCE,
+//   serial, SCSI as the old per-instruction code);
+// - before a device register access (Io_Sync from Io_Read / Io_Write): System.cycles is
+//   still the cycle count at the start of the instruction, i.e. the state the old code had
+//   after the previous instruction;
+// - at the start and the end of a slice (Cpu30_RunFor), for the turbo servo and the UI.
+// Between two of these points no event is due, so the ticks counted late only change
+// counters, exactly as the old per-tick processing did.
+// This is the single door between the CPU and the devices (future SMP I/O lock).
+
+void Io_Sync(void) {
+    uint64_t d = System.cycles - Io->synced;
+    if (!d) return;
+    Io->synced = System.cycles;
+    Io->Pcc.tcycles += (int)d;
+    if (Io->Pcc.tcycles >= Io->Pcc.cycles160k)
+        Pcc_DoTimers(0);                        // counts only: no overflow before next_event
+    Io->Lance.acc += (SDWORD)d;
+    if (Smp.n > 1) Smp_Advance(d);
+}
+
+void Io_Reschedule(void) {
+    uint64_t base = Io->synced;
+    uint64_t ne = Io->Serials_next;
+    if (Io->Scsi.active)                        // the WD33C93 advances once per instruction
+        ne = 0;
+    uint64_t p = Pcc_CyclesToEvent();
+    if (p != ~(uint64_t)0 && base + p < ne)
+        ne = base + p;
+    SDWORD l = Io->Lance.budget - Io->Lance.acc;
+    uint64_t lt = base + (uint64_t)(l > 0 ? l : 0);
+    if (lt < ne)
+        ne = lt;
+    if (Smp.n > 1) {                            // s95: timers of the SMP controller
+        uint64_t t = Smp_CyclesToEvent();
+        if (t != ~(uint64_t)0 && base + t < ne)
+            ne = base + t;
+    }
+    Io->next_event = ne;
+}
+
+void Io_Service(void) {
+    uint64_t now = System.cycles;
+    uint64_t d = now - Io->synced;
+    Io->synced = now;
+    PCC *pcc = &Io->Pcc;
+    pcc->tcycles += (int)d;
+    if (pcc->tcycles >= pcc->cycles160k)
+        Pcc_DoTimers(0);
+    AM7990 *ln = &Io->Lance;
+    ln->acc += (SDWORD)d;
+    if (ln->acc >= ln->budget)
+        Lance_DoTimers();
+    if (now >= Io->Serials_next)
+        Serials_Do();
+    if (Io->Scsi.active)
+        Scsi_DoTimer();
+    if (Smp.n > 1)
+        Smp_Advance(d);
+    Io_Reschedule();
+}
+
+static void io_write(BYTE *dataPtr, WORD addr, BYTE s);
+static void io_read(BYTE *dataPtr, WORD addr, BYTE s);
+
 void Io_Write(BYTE *dataPtr, WORD addr, BYTE s) {
+    if (addr < 0x1000) {                        // BRAM / RTC: no device time involved
+        io_write(dataPtr, addr, s);
+        return;
+    }
+    Io_Sync();
+    io_write(dataPtr, addr, s);
+    Io_Reschedule();
+}
+
+void Io_Read(BYTE *dataPtr, WORD addr, BYTE s) {
+    if (addr + s <= 0x1000) {
+        io_read(dataPtr, addr, s);
+        return;
+    }
+    Io_Sync();
+    io_read(dataPtr, addr, s);
+    Io_Reschedule();
+}
+
+static void io_write(BYTE *dataPtr, WORD addr, BYTE s) {
     if (addr < 0x1000) {                                 // bram
 #ifdef DEBUG_BRAM
         fprintf(stderr, "IO Bram Write %04X:%d\n", addr, s);
@@ -509,11 +617,11 @@ void Io_Write(BYTE *dataPtr, WORD addr, BYTE s) {
         dataPtr++;
         --addr;
     }
-//    System.bus = BUS_ERROR;
+//    CPU0->Cpu.bus = BUS_ERROR;
     return;
 }
 
-void Io_Read(BYTE *dataPtr, WORD addr, BYTE s) {
+static void io_read(BYTE *dataPtr, WORD addr, BYTE s) {
     if (addr + s <= 0x1000) {                                 // bram
 #ifdef DEBUG_BRAM
         fprintf(stderr, "Bram read %04X:%d\n", addr, s);
@@ -575,7 +683,7 @@ void Io_Read(BYTE *dataPtr, WORD addr, BYTE s) {
 
 void Io_Write_Short(BYTE *dataPtr, WORD addr, BYTE s) {
     if (Io->Vme.r.gcsr_base_addr.gcsra == 0xF) {
-        System.bus = BUS_ERROR;
+        Smp_Current->Cpu.bus = BUS_ERROR;
     } else {
         fprintf(stderr, "Short I/O write at %04X GCSR at %04X\n", addr, Io->Vme.r.gcsr_base_addr.b);
         while (s--) *dataPtr++ = 0xFF;
@@ -583,7 +691,7 @@ void Io_Write_Short(BYTE *dataPtr, WORD addr, BYTE s) {
 }
 void Io_Read_Short(BYTE *dataPtr, WORD addr, BYTE s) {
     if (Io->Vme.r.gcsr_base_addr.gcsra == 0xF) {
-        System.bus = BUS_ERROR;
+        Smp_Current->Cpu.bus = BUS_ERROR;
     } else {
         fprintf(stderr, "Short I/O read at %04X GCSR at %04X\n", addr, Io->Vme.r.gcsr_base_addr.b);
     }
@@ -596,7 +704,7 @@ void Io_Int(INT_SOURCE inte, bool level) {
     if (Io->int_level[inte] != level) {
         Io->int_prev_level[inte] = Io->int_level[inte];
         Io->int_level[inte] = level;
-        Io->irq_dirty = true;
+        Io_IrqChanged();
     }
     if (inte == IO_INT_SCSI) {
         if (level && Io->Pcc.r.scsi_int_ctrl.rstscsi) Io->Pcc.r.scsi_int_ctrl.rstint = 1;
@@ -607,24 +715,18 @@ void Io_Int(INT_SOURCE inte, bool level) {
    }
  }
 
-// INT_SOURCE it_m;
-// int level_m;
-
-// void Io_Irq_Changed(void) {
-//    Io->irq_dirty = true;
-// }
-
 //
-// Level of the pending interrupt, called for every instruction.
-// The sources are only rescanned if a level, a mask, an IL or a
-// vector changed since the last call (irq_dirty); otherwise the stored
-// result is returned as is.
+// Interrupt input of the CPU (s89: cpu->irq). Called by the CPU loop before an instruction
+// when the input changed or a level is present. The sources are only rescanned if a level,
+// a mask, an IL or a vector changed since the last call (irq.changed, see Io_IrqChanged);
+// otherwise the stored level is returned as is.
 // Only exception: the serial vector can change without a level change
 // (SCC vector modified by its state, PCC_ZSEXTERN), so it is reread every time.
 //
 BYTE Io_Interrupt(void) {
-    if (Io->irq_dirty) {
-        Io->irq_dirty = false;
+    CPU_IRQ *irq = &CPU0->Cpu.irq;
+    if (irq->changed) {
+        irq->changed = false;
         BYTE il = 0;
         INT_SOURCE src = IO_INT_NONE;
         for (INT_SOURCE i = IO_INT_ACFAIL; i <= IO_VME_IRQ1 ; i++) {
@@ -634,11 +736,19 @@ BYTE Io_Interrupt(void) {
                 if (il == 7) break;
             }
         }
-        Io->irq_il = il;
+        irq->vector = (src == IO_INT_NONE) ? 0 : Io->int_vector[src];
+        if (Smp.n > 1) {                        // s95: IPI and timer of CPU 0, before a device of the same level
+            BYTE v = 0, l = Smp_Level(0, &v);
+            if (l && l >= il) {
+                il = l;
+                src = IO_INT_NONE;
+                irq->vector = v;
+            }
+        }
+        irq->level = il;
         Io->irq_src = src;
-        Io->vector = (src == IO_INT_NONE) ? 0 : Io->int_vector[src];
     }
     if (Io->irq_src == IO_INT_SERIAL)
-        Io->vector = Pcc_Serial_Vector();
-    return Io->irq_il;
+        irq->vector = Pcc_Serial_Vector();
+    return irq->level;
 }

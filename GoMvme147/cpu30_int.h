@@ -70,21 +70,23 @@
 #define DEC2SP { cpu->R[15].l -= 2; }
 #define INC4SP { cpu->R[15].l += 4; }
 #define INC2SP { cpu->R[15].l += 2; }
-#define PUSHW(data) put30((BYTE *)(&data), cpu->R[15].l, 2)
-#define PUSHL(data) put30((BYTE *)(&data), cpu->R[15].l, 4)
-#define POPW(data) get30((BYTE *)(&data), cpu->R[15].l, 2)
-#define POPL(data) get30((BYTE *)(&data), cpu->R[15].l, 4)
+#define PUSHW(data) put30(c30, (BYTE *)(&data), cpu->R[15].l, 2)
+#define PUSHL(data) put30(c30, (BYTE *)(&data), cpu->R[15].l, 4)
+#define POPW(data) get30(c30, (BYTE *)(&data), cpu->R[15].l, 2)
+#define POPL(data) get30(c30, (BYTE *)(&data), cpu->R[15].l, 4)
 
-#define cpu (&System.Cpu)          // constant address: no pointer to reload after each call
+// s93: every function of the core receives the instance of its CPU, `CPU30 *c30` (Cpu, Fpu and
+// Mmu, system.h), as first parameter; cpu->, fpu-> and Mmu-> go through it.
+#define cpu (&c30->Cpu)
 
 // ----------------------------------------------------------------------------
 //  Internal functions
 // ----------------------------------------------------------------------------
 // cpu30_exc.c
-void exception30(BYTE startop) __attribute__((noinline, cold));    // startop true: before the instruction
+void exception30(CPU30 *c30, BYTE startop) __attribute__((noinline, cold));    // startop true: before the instruction
 // cpu30_debug.c
-void desass30(void) __attribute__((noinline, cold));
-void finish30(void) __attribute__((noinline, cold));
+void desass30(CPU30 *c30) __attribute__((noinline, cold));
+void finish30(CPU30 *c30) __attribute__((noinline, cold));
 void dump_mem_system(void);
 
 #ifdef DEBUG_INS

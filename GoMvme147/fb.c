@@ -33,8 +33,12 @@
 //  Mouse: each move updates MOUSE_ABS_X/Y (polled by em68030mouse for X) and pushes a
 //  move event with the delta (relative device, gpm). Keys: SDL scancodes (physical
 //  position, US layout) -> Linux KEY_* codes; em68030kbd converts them to AT set 1.
-//  Paste (Ctrl+Shift+V): each character becomes the key + Shift / right Alt that types it
-//  in the host layout, so the guest must use the same layout (fr / mac on a French Mac).
+//  Paste (Ctrl+Shift+V): each character becomes the key + Shift / right Alt that types it.
+//  s85 (A9): with KEYMAP host, through the host layout (the guest must use the same layout);
+//  with KEYMAP us, us-mac, fr or fr-mac, through a table of the guest layout, whatever the
+//  host layout, accented letters through the dead keys ^ and ¨ (fr). KEY_INPUT symbolic: the
+//  characters typed on the host (SDL text input, host dead keys included) are typed again
+//  through the guest table; Ctrl / Cmd and the keys without text stay physical.
 //
 //  Threads: the registers are read / written by the emulation thread, the events are
 //  pushed by the main thread (SDL). FIFO single producer / single consumer.
@@ -44,8 +48,10 @@
 
 #include <string.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 #include "system.h"
+#include "snapshot.h"
 #include "fb.h"
 
 #define EMFB_MAGIC      0x454D4642u             // "EMFB"
@@ -64,10 +70,12 @@
 #define BTN_RIGHT       0x111
 #define BTN_MIDDLE      0x112
 
-#define FIFO_SIZE       4096                    // power of 2 (a paste: 2 to 6 events per character)
+#define FIFO_SIZE       4096                    // power of 2 (a paste: 2 to 12 events per character)
 #define FIFO_KEEP       64                      // free entries kept for keys and buttons (moves dropped)
 
 #define FB_DRAW_MS      33                      // about 30 Hz at most
+
+// #define FB_STATS
 
 typedef struct {
     BYTE  type;
@@ -77,9 +85,17 @@ typedef struct {
 } FB_EVENT;
 
 volatile int Fb_Dirty = 1;
+volatile int Fb_FullDirty = 1;                  // s86: whole screen to convert
+BYTE *Fb_DirtyMap = NULL;                       // s86: (fbSize >> FB_GRAN_SHIFT) + 1 bytes
+static DWORD dirtyMapSize = 0;
 
 // EMFB state (emulation thread; read by Fb_Draw)
 static BYTE pal[256][3];                        // [index][R, G, B]
+static uint32_t lut8[256];                      // s86: pal as ARGB8888, kept up to date by the palette writes
+
+static inline void lut8_set(int i) {
+    lut8[i] = 0xFF000000u | ((uint32_t)pal[i][0] << 16) | ((uint32_t)pal[i][1] << 8) | pal[i][2];
+}
 static BYTE palIndex;
 static volatile BYTE enable = 1;
 
@@ -129,6 +145,21 @@ void Fb_Layout(void) {
     System.fbSize = size;
     System.fbBase = base;
     System.fbEnd = base + size;
+    DWORD need = (size >> FB_GRAN_SHIFT) + 2;   // s86: dirty map (main thread, emulation paused)
+    if (need > dirtyMapSize) {
+        BYTE *m = realloc(Fb_DirtyMap, need);
+        if (m == NULL) {
+            fprintf(stderr, "Framebuffer: no memory for the dirty map, disabled\n");
+            System.fbEnabled = false;
+            System.fbStride = System.fbSize = 0;
+            System.fbEnd = System.fbBase = System.ramMax;
+            return;
+        }
+        Fb_DirtyMap = m;
+        dirtyMapSize = need;
+    }
+    memset(Fb_DirtyMap, 0, dirtyMapSize);
+    Fb_FullDirty = 1;
     fprintf(stderr, "Framebuffer %ux%ux%u at %08X-%08X\n",
             System.fbWidth, System.fbHeight, System.fbDepth, System.fbBase, System.fbEnd - 1);
 }
@@ -159,13 +190,16 @@ void Fb_FormatConfig(char *buf, size_t n, int w, int h, int d) {
 }
 
 void Fb_Reset(void) {
-    for (int i = 0; i < 256; i++)               // grey ramp, as Em68030
+    for (int i = 0; i < 256; i++) {             // grey ramp, as Em68030
         pal[i][0] = pal[i][1] = pal[i][2] = (BYTE)i;
+        lut8_set(i);
+    }
     palIndex = 0;
     enable = 1;
     irqEnable = 0;
     mouseMode = 1;
     SDL_SetAtomicInt(&fifoTail, SDL_GetAtomicInt(&fifoHead));      // FIFO emptied
+    Fb_FullDirty = 1;
     Fb_Dirty = 1;
 }
 
@@ -192,11 +226,11 @@ static BYTE emfb_read(DWORD o) {
 
 static void emfb_write(DWORD o, BYTE v) {
     switch (o) {
-        case 0x14: enable = v & 1; Fb_Dirty = 1; break;
+        case 0x14: enable = v & 1; Fb_FullDirty = 1; Fb_Dirty = 1; break;
         case 0x20: palIndex = v; break;
-        case 0x21: pal[palIndex][0] = v; Fb_Dirty = 1; break;
-        case 0x22: pal[palIndex][1] = v; Fb_Dirty = 1; break;
-        case 0x23: pal[palIndex][2] = v; palIndex++; Fb_Dirty = 1; break;
+        case 0x21: pal[palIndex][0] = v; lut8_set(palIndex); Fb_FullDirty = 1; Fb_Dirty = 1; break;
+        case 0x22: pal[palIndex][1] = v; lut8_set(palIndex); Fb_FullDirty = 1; Fb_Dirty = 1; break;
+        case 0x23: pal[palIndex][2] = v; lut8_set(palIndex); palIndex++; Fb_FullDirty = 1; Fb_Dirty = 1; break;
         default: break;
     }
 }
@@ -384,6 +418,174 @@ static WORD char_to_linux(Uint32 cp, bool *shift, bool *altgr) {
     return 0;
 }
 
+//
+// s85 (A9): guest keyboard layouts. A key stroke = Linux KEY_* code + Shift / AltGr (right Alt).
+// Tables follow the XKB / console-setup layouts the guest is set to:
+//   us, us-mac  US (ANSI); the Mac variant differs only by its Option characters, not in the table
+//   fr          French AZERTY, PC (ISO, XKB "fr")
+//   fr-mac      French AZERTY, Apple (ISO), as set up in the docs: NetBSD wscons fr + the
+//               /etc/wscons.mac-fr mapfile, Linux fr(mac) with altgr N = ~ (framebuffer.md 2.3,
+//               linux-on-mvme147.md); same characters as the macOS French layout, non-dead
+// Levels of a row: base, Shift, AltGr, AltGr + Shift (UTF-8 strings, NULL or "" = none).
+// KD_CIRC / KD_DIAER mark the dead keys circumflex / diaeresis.
+//
+#define KS_SHIFT    1
+#define KS_ALTGR    2
+#define KD_CIRC     "\x01"
+#define KD_DIAER    "\x02"
+
+typedef struct { BYTE key; BYTE mods; } KSTROKE;
+typedef struct { BYTE key; const char *lv[4]; } KROW;
+
+static const KROW km_us[] = {
+    { 41, { "`", "~" } }, {  2, { "1", "!" } }, {  3, { "2", "@" } }, {  4, { "3", "#" } },
+    {  5, { "4", "$" } }, {  6, { "5", "%" } }, {  7, { "6", "^" } }, {  8, { "7", "&" } },
+    {  9, { "8", "*" } }, { 10, { "9", "(" } }, { 11, { "0", ")" } }, { 12, { "-", "_" } },
+    { 13, { "=", "+" } }, { 26, { "[", "{" } }, { 27, { "]", "}" } }, { 43, { "\\", "|" } },
+    { 39, { ";", ":" } }, { 40, { "'", "\"" } }, { 51, { ",", "<" } }, { 52, { ".", ">" } },
+    { 53, { "/", "?" } },
+    { 16, { "q", "Q" } }, { 17, { "w", "W" } }, { 18, { "e", "E" } }, { 19, { "r", "R" } },
+    { 20, { "t", "T" } }, { 21, { "y", "Y" } }, { 22, { "u", "U" } }, { 23, { "i", "I" } },
+    { 24, { "o", "O" } }, { 25, { "p", "P" } }, { 30, { "a", "A" } }, { 31, { "s", "S" } },
+    { 32, { "d", "D" } }, { 33, { "f", "F" } }, { 34, { "g", "G" } }, { 35, { "h", "H" } },
+    { 36, { "j", "J" } }, { 37, { "k", "K" } }, { 38, { "l", "L" } }, { 44, { "z", "Z" } },
+    { 45, { "x", "X" } }, { 46, { "c", "C" } }, { 47, { "v", "V" } }, { 48, { "b", "B" } },
+    { 49, { "n", "N" } }, { 50, { "m", "M" } }, { 57, { " ", " " } },
+    { 0 }
+};
+
+#define KM_FR_LETTERS \
+    { 16, { "a", "A" } }, { 17, { "z", "Z" } }, { 19, { "r", "R" } }, \
+    { 20, { "t", "T" } }, { 21, { "y", "Y" } }, { 22, { "u", "U" } }, { 23, { "i", "I" } }, \
+    { 24, { "o", "O" } }, { 25, { "p", "P" } }, { 30, { "q", "Q" } }, { 31, { "s", "S" } }, \
+    { 32, { "d", "D" } }, { 33, { "f", "F" } }, { 34, { "g", "G" } }, { 35, { "h", "H" } }, \
+    { 36, { "j", "J" } }, { 37, { "k", "K" } }, { 39, { "m", "M" } }, { 44, { "w", "W" } }, \
+    { 45, { "x", "X" } }, { 46, { "c", "C" } }, { 47, { "v", "V" } }, { 48, { "b", "B" } }, \
+    { 57, { " ", " " } }
+
+static const KROW km_fr[] = {
+    { 41, { "²" } },                  {  2, { "&", "1" } },
+    {  3, { "é", "2", "~" } },        {  4, { "\"", "3", "#" } },
+    {  5, { "'", "4", "{" } },        {  6, { "(", "5", "[" } },
+    {  7, { "-", "6", "|" } },        {  8, { "è", "7", "`" } },
+    {  9, { "_", "8", "\\" } },       { 10, { "ç", "9", "^" } },
+    { 11, { "à", "0", "@" } },        { 12, { ")", "°", "]" } },
+    { 13, { "=", "+", "}" } },        { 26, { KD_CIRC, KD_DIAER } },
+    { 27, { "$", "£", "¤" } },        { 40, { "ù", "%" } },
+    { 43, { "*", "µ" } },             { 86, { "<", ">" } },
+    { 50, { ",", "?" } },             { 51, { ";", "." } },
+    { 52, { ":", "/" } },             { 53, { "!", "§" } },
+    { 18, { "e", "E", "€" } },        { 38, { "l", "L" } },  { 49, { "n", "N" } },
+    KM_FR_LETTERS,
+    { 0 }
+};
+
+static const KROW km_frmac[] = {
+    { 41, { "@", "#" } },             {  2, { "&", "1" } },
+    {  3, { "é", "2" } },             {  4, { "\"", "3" } },
+    {  5, { "'", "4" } },             {  6, { "(", "5", "{", "[" } },
+    {  7, { "§", "6" } },             {  8, { "è", "7" } },
+    {  9, { "!", "8" } },             { 10, { "ç", "9" } },
+    { 11, { "à", "0" } },             { 12, { ")", "°", "}", "]" } },
+    { 13, { "-", "_" } },             { 26, { KD_CIRC, KD_DIAER } },
+    { 27, { "$", "*" } },             { 40, { "ù", "%" } },
+    { 43, { "`", "£" } },             { 86, { "<", ">" } },
+    { 50, { ",", "?" } },             { 51, { ";", "." } },
+    { 52, { ":", "/", "÷", "\\" } },  { 53, { "=", "+" } },
+    { 18, { "e", "E" } },             { 38, { "l", "L", "¬", "|" } },
+    { 49, { "n", "N", "~" } },
+    KM_FR_LETTERS,
+    { 0 }
+};
+
+static const struct { const char *name; const KROW *rows; } keymaps[FB_KEYMAP_COUNT] = {
+    { "host",   NULL },
+    { "us",     km_us },
+    { "us-mac", km_us },
+    { "fr",     km_fr },
+    { "fr-mac", km_frmac },
+};
+
+const char *Fb_KeymapName(int k) {
+    return ((k >= 0) && (k < FB_KEYMAP_COUNT)) ? keymaps[k].name : "host";
+}
+
+int Fb_KeymapParse(const char *name) {
+    for (int k = 0; k < FB_KEYMAP_COUNT; k++)
+        if (strcmp(name, keymaps[k].name) == 0)
+            return k;
+    return -1;
+}
+
+// character -> stroke through a table (exact level match); false if none
+static bool km_find(const KROW *rows, Uint32 cp, KSTROKE *st) {
+    for (const KROW *r = rows; r->key; r++)
+        for (int l = 0; l < 4; l++) {
+            const char *t = r->lv[l];
+            if ((t == NULL) || (t[0] == 0)) continue;
+            const char *q = t;
+            if ((utf8_next(&q) == cp) && (*q == 0)) {
+                st->key = r->key;
+                st->mods = (BYTE)(((l & 1) ? KS_SHIFT : 0) | ((l & 2) ? KS_ALTGR : 0));
+                return true;
+            }
+        }
+    return false;
+}
+
+// accented letter -> dead key + base letter (circumflex and diaeresis, as the fr layouts have)
+static bool km_compose(Uint32 cp, Uint32 *dead, Uint32 *base) {
+    static const char circ_from[] = "aeiouAEIOU";
+    static const Uint32 circ_to[] = { 0xE2, 0xEA, 0xEE, 0xF4, 0xFB, 0xC2, 0xCA, 0xCE, 0xD4, 0xDB };
+    static const char diae_from[] = "aeiouyAEIOUY";
+    static const Uint32 diae_to[] = { 0xE4, 0xEB, 0xEF, 0xF6, 0xFC, 0xFF, 0xC4, 0xCB, 0xCF, 0xD6, 0xDC, 0x178 };
+    for (int i = 0; i < 10; i++)
+        if (circ_to[i] == cp) { *dead = 1; *base = (Uint32)circ_from[i]; return true; }
+    for (int i = 0; i < 12; i++)
+        if (diae_to[i] == cp) { *dead = 2; *base = (Uint32)diae_from[i]; return true; }
+    if (cp == '^')  { *dead = 1; *base = ' '; return true; }     // dead key + space
+    if (cp == 0xA8) { *dead = 2; *base = ' '; return true; }
+    return false;
+}
+
+// character -> 1 or 2 strokes in the guest layout (0: no way to type it)
+static int km_strokes(int map, Uint32 cp, KSTROKE st[2]) {
+    if (cp == '\n') { st[0].key = 28; st[0].mods = 0; return 1; }   // Return
+    if (cp == '\t') { st[0].key = 15; st[0].mods = 0; return 1; }   // Tab
+    if (cp < 0x20 || cp == 0x7F) return 0;                          // CR of CRLF and other controls
+    if ((map <= 0) || (map >= FB_KEYMAP_COUNT)) {                   // host layout
+        bool shift, altgr;
+        WORD k = char_to_linux(cp, &shift, &altgr);
+        if (k == 0) return 0;
+        st[0].key = (BYTE)k;
+        st[0].mods = (BYTE)((shift ? KS_SHIFT : 0) | (altgr ? KS_ALTGR : 0));
+        return 1;
+    }
+    const KROW *rows = keymaps[map].rows;
+    if (km_find(rows, cp, &st[0])) return 1;
+    Uint32 dead, base;
+    if (km_compose(cp, &dead, &base) &&
+        km_find(rows, dead, &st[0]) && km_find(rows, base, &st[1]))
+        return 2;
+    return 0;
+}
+
+// press / release the strokes of one character (main thread); false if the FIFO is too full
+static bool km_type(const KSTROKE *st, int n) {
+    if (FIFO_SIZE - fifo_count() < 6 * n + FIFO_KEEP)
+        return false;
+    for (int i = 0; i < n; i++) {
+        bool altgr = (st[i].mods & KS_ALTGR) != 0, shift = (st[i].mods & KS_SHIFT) != 0;
+        if (altgr) key_send(100, true);         // right Alt
+        if (shift) key_send(42, true);          // left Shift
+        key_send(st[i].key, true);
+        key_send(st[i].key, false);
+        if (shift) key_send(42, false);
+        if (altgr) key_send(100, false);
+    }
+    return true;
+}
+
 // Paste (Ctrl+Shift+V), s79: fed progressively. Each main loop pass (Fb_Draw) pushes as
 // many characters as the event FIFO takes (2 to 6 events each, FIFO_KEEP kept free), the
 // guest drains it at its polling rate (em68030input: up to 255 events per 10 ms). Before
@@ -407,7 +609,8 @@ static void paste_end(bool cancelled) {
     if (cancelled)
         fprintf(stderr, "Framebuffer: paste cancelled after %d characters\n", pasteN);
     if (pasteSkipped)
-        fprintf(stderr, "Framebuffer: paste, %d character(s) without a key in the host layout skipped\n", pasteSkipped);
+        fprintf(stderr, "Framebuffer: paste, %d character(s) without a key in the %s layout skipped\n",
+                pasteSkipped, System.keymap ? Fb_KeymapName(System.keymap) : "host");
     SDL_free(pasteText);
     pasteText = NULL;
     pastePct = -1;
@@ -432,23 +635,18 @@ static void paste_pump(void) {
         set_title();
     }
     while (*pastePos) {
-        if (FIFO_SIZE - fifo_count() < 6 + FIFO_KEEP)
+        if (FIFO_SIZE - fifo_count() < 12 + FIFO_KEEP)
             return;                             // full: next pass
         if (rate && pasteCredit < 1.0)
             return;                             // rate reached: next pass
         Uint32 cp = utf8_next(&pastePos);
-        bool shift, altgr;
-        WORD k = char_to_linux(cp, &shift, &altgr);
-        if (k == 0) {
+        KSTROKE st[2];
+        int n = km_strokes(System.keymap, cp, st);
+        if (n == 0) {
             if (cp >= 0x20) pasteSkipped++;
             continue;
         }
-        if (altgr) key_send(100, true);         // right Alt
-        if (shift) key_send(42, true);          // left Shift
-        key_send(k, true);
-        key_send(k, false);
-        if (shift) key_send(42, false);
-        if (altgr) key_send(100, false);
+        km_type(st, n);
         pasteN++;
         pasteCredit -= 1.0;
     }
@@ -562,6 +760,92 @@ static void mouse_wheel(const SDL_MouseWheelEvent *w) {
         fifo_push(EV_WHEEL, 0, (SWORD)-sy, (SWORD)sx);
 }
 
+// s85 (A9): symbolic typing (KEY_INPUT symbolic with a guest KEYMAP). Printable characters
+// come from SDL_EVENT_TEXT_INPUT (host layout and host dead keys applied by the host) and are
+// typed through the guest table; Shift and Alt are not forwarded (the table sets the guest
+// modifiers), Ctrl and Cmd are; Ctrl / Cmd + a character key types the key of that character in
+// the guest layout (Ctrl+C stays Ctrl+C on an AZERTY guest with a QWERTY host); keys without
+// text (arrows, F1-F12, Return, Backspace, Tab, Esc, keypad) stay physical, with Shift added
+// when it is held (Shift+Tab, Shift+arrows).
+static BYTE symDown[SDL_SCANCODE_COUNT];        // guest key pressed for a host scancode (0: none)
+static BYTE symShift[SDL_SCANCODE_COUNT];       // Shift added with it
+static bool textOn;                             // SDL text input started on the window
+
+bool Fb_Symbolic(void) {
+    return System.keySymbolic && (System.keymap > 0) && (System.keymap < FB_KEYMAP_COUNT);
+}
+
+static void text_input_update(void) {
+    bool want = (win != NULL) && shown && Fb_Symbolic();
+    if (want == textOn) return;
+    if (want) SDL_StartTextInput(win);
+    else if (win) SDL_StopTextInput(win);
+    textOn = want;
+}
+
+static bool key_is_text(SDL_Keycode k) {
+    if (k & SDLK_SCANCODE_MASK) return false;  // function keys, arrows, keypad, modifiers
+    return ((k >= 0x20) && (k < 0x7F)) || (k >= 0xA0);
+}
+
+static void sym_key_down(const SDL_KeyboardEvent *k) {
+    WORD code = sdl_to_linux(k->scancode);
+    if ((code == 42) || (code == 54) || (code == 56) || (code == 100))
+        return;                                 // Shift / Alt: set by the table
+    if ((code == 29) || (code == 97) || (code == 125) || (code == 126)) {
+        if (!k->repeat) key_send(code, true);   // Ctrl / Cmd: physical
+        return;
+    }
+    bool cmd = (k->mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) != 0;
+    if (key_is_text(k->key) && !cmd)
+        return;                                 // the character comes with SDL_EVENT_TEXT_INPUT
+    if (k->repeat || (k->scancode >= SDL_SCANCODE_COUNT))
+        return;                                 // the guest repeats the keys itself
+    BYTE key = (BYTE)code, shift = 0;
+    if (cmd && key_is_text(k->key)) {           // Ctrl / Cmd + character: key of that character
+        KSTROKE st;
+        Uint32 c = (Uint32)k->key;
+        if (km_find(keymaps[System.keymap].rows, c, &st))
+            key = st.key;
+    } else if (k->mod & SDL_KMOD_SHIFT) {
+        shift = 1;                              // Shift+Tab, Shift+arrows
+    }
+    if (key == 0) return;
+    if (shift) key_send(42, true);
+    key_send(key, true);
+    symDown[k->scancode] = key;
+    symShift[k->scancode] = shift;
+}
+
+static void sym_key_up(const SDL_KeyboardEvent *k) {
+    WORD code = sdl_to_linux(k->scancode);
+    if ((code == 29) || (code == 97) || (code == 125) || (code == 126)) {
+        key_send(code, false);
+        return;
+    }
+    if (k->scancode >= SDL_SCANCODE_COUNT) return;
+    if (symDown[k->scancode]) {
+        key_send(symDown[k->scancode], false);
+        if (symShift[k->scancode]) key_send(42, false);
+        symDown[k->scancode] = 0;
+        symShift[k->scancode] = 0;
+    }
+}
+
+static void sym_text(const char *text) {
+    const char *p = text;
+    while (*p) {
+        Uint32 cp = utf8_next(&p);
+        KSTROKE st[2];
+        int n = km_strokes(System.keymap, cp, st);
+        if (n == 0)
+            fprintf(stderr, "Framebuffer: U+%04X has no key in the %s layout\n", (unsigned)cp,
+                    Fb_KeymapName(System.keymap));
+        else if (!km_type(st, n))
+            fprintf(stderr, "Framebuffer: event FIFO full, character dropped\n");
+    }
+}
+
 bool Fb_Event(void *ev) {
     SDL_Event *e = (SDL_Event *)ev;
     if ((win == NULL) || (SDL_GetWindowFromEvent(e) != win))
@@ -578,6 +862,8 @@ bool Fb_Event(void *ev) {
             break;
         case SDL_EVENT_WINDOW_FOCUS_LOST:
             keys_release_all();                 // no key left pressed in the guest
+            memset(symDown, 0, sizeof(symDown));
+            memset(symShift, 0, sizeof(symShift));
             if (grab) set_grab(false);
             break;
         case SDL_EVENT_WINDOW_MOUSE_ENTER:
@@ -605,12 +891,21 @@ bool Fb_Event(void *ev) {
                 if (!e->key.repeat) paste_clipboard();
                 break;
             }
-            if (!e->key.repeat)                 // the guest repeats the keys itself
+            if (Fb_Symbolic())
+                sym_key_down(&e->key);
+            else if (!e->key.repeat)            // the guest repeats the keys itself
                 key_send(sdl_to_linux(e->key.scancode), true);
             break;
         }
         case SDL_EVENT_KEY_UP:
-            key_send(sdl_to_linux(e->key.scancode), false);     // only if sent as pressed
+            if (Fb_Symbolic())
+                sym_key_up(&e->key);
+            else
+                key_send(sdl_to_linux(e->key.scancode), false); // only if sent as pressed
+            break;
+        case SDL_EVENT_TEXT_INPUT:
+            if (Fb_Symbolic())
+                sym_text(e->text.text);
             break;
         case SDL_EVENT_MOUSE_MOTION:
             if (grab) mouse_relative(e->motion.xrel, e->motion.yrel);
@@ -682,6 +977,7 @@ void Fb_Toggle(void) {
         host_cursor(true);                      // no LEAVE event when the window disappears
         SDL_HideWindow(win);
         shown = false;
+        text_input_update();
     } else {
         SDL_ShowWindow(win);
         SDL_RaiseWindow(win);
@@ -690,27 +986,25 @@ void Fb_Toggle(void) {
     }
 }
 
-// VRAM (68k byte order) -> ARGB8888
-static void convert(BYTE *dst, int pitch) {
-    const BYTE *src = System.ram + System.fbBase;
-    const int w = System.fbWidth, h = System.fbHeight;
+// VRAM (68k byte order) -> ARGB8888, rows y0 .. y1 - 1; dst = first row of the range
+static void convert(BYTE *dst, int pitch, int y0, int y1) {
+    const BYTE *src = System.ram + System.fbBase + (size_t)y0 * System.fbStride;
+    const int w = System.fbWidth, n = y1 - y0;
     if (!enable) {
-        for (int y = 0; y < h; y++)
+        for (int y = 0; y < n; y++)
             memset(dst + (size_t)y * pitch, 0, (size_t)w * 4);
         return;
     }
     if (System.fbDepth == 8) {
-        uint32_t lut[256];
-        for (int i = 0; i < 256; i++)
-            lut[i] = 0xFF000000u | ((uint32_t)pal[i][0] << 16) | ((uint32_t)pal[i][1] << 8) | pal[i][2];
-        for (int y = 0; y < h; y++) {
+        const uint32_t *lut = lut8;             // s86: updated by the palette writes, not at each draw
+        for (int y = 0; y < n; y++) {
             const BYTE *s = src + (size_t)y * System.fbStride;
             uint32_t *d = (uint32_t *)(dst + (size_t)y * pitch);
             for (int x = 0; x < w; x++)
                 d[x] = lut[s[x]];
         }
     } else if (System.fbDepth == 16) {          // RGB565, big-endian
-        for (int y = 0; y < h; y++) {
+        for (int y = 0; y < n; y++) {
             const BYTE *s = src + (size_t)y * System.fbStride;
             uint32_t *d = (uint32_t *)(dst + (size_t)y * pitch);
             for (int x = 0; x < w; x++, s += 2) {
@@ -720,13 +1014,52 @@ static void convert(BYTE *dst, int pitch) {
             }
         }
     } else {                                    // 32: xRGB, big-endian
-        for (int y = 0; y < h; y++) {
+        for (int y = 0; y < n; y++) {
             const BYTE *s = src + (size_t)y * System.fbStride;
             uint32_t *d = (uint32_t *)(dst + (size_t)y * pitch);
             for (int x = 0; x < w; x++, s += 4)
                 d[x] = 0xFF000000u | ((uint32_t)s[1] << 16) | ((uint32_t)s[2] << 8) | s[3];
         }
     }
+}
+
+// rows y0 .. y1 - 1 converted into the texture (main thread)
+static void update_rows(int y0, int y1) {
+    SDL_Rect r = { 0, y0, System.fbWidth, y1 - y0 };
+    void *pixels;
+    int pitch;
+    if (SDL_LockTexture(tex, &r, &pixels, &pitch)) {
+        convert((BYTE *)pixels, pitch, y0, y1);
+        SDL_UnlockTexture(tex);
+    }
+}
+
+// s86 (B5): converts only the rows of the dirty granules. Each granule is cleared before its
+// rows are converted, so a write made meanwhile marks it again for the next pass. Rows closer
+// than FB_ROW_GAP are merged into one band (fewer texture locks).
+#define FB_ROW_GAP 16
+static int    rowsConverted;                    // statistics (rows per second, FB_STATS)
+static void update_dirty(void) {
+    const int h = System.fbHeight;
+    const DWORD stride = System.fbStride;
+    const DWORD ng = ((System.fbSize - 1) >> FB_GRAN_SHIFT) + 1;
+    int y0 = -1, y1 = -1;                       // current band
+    for (DWORD g = 0; g < ng; g++) {
+        if (!Fb_DirtyMap[g]) continue;
+        Fb_DirtyMap[g] = 0;
+        int a = (int)(((DWORD)g << FB_GRAN_SHIFT) / stride);
+        int b = (int)((((DWORD)(g + 1) << FB_GRAN_SHIFT) - 1) / stride) + 1;
+        if (b > h) b = h;
+        if (a >= b) continue;
+        if ((y0 >= 0) && (a <= y1 + FB_ROW_GAP)) {
+            if (b > y1) y1 = b;                 // granules come in increasing order: extend
+        } else {
+            if (y0 >= 0) { update_rows(y0, y1); rowsConverted += y1 - y0; }
+            y0 = a;
+            y1 = b;
+        }
+    }
+    if (y0 >= 0) { update_rows(y0, y1); rowsConverted += y1 - y0; }
 }
 
 void Fb_Draw(void) {
@@ -737,8 +1070,10 @@ void Fb_Draw(void) {
         paste_pump();                           // s79: paste in progress
     if (win == NULL)
         return;
+    text_input_update();                        // s85: symbolic typing on / off (UI, Load Config)
     if (!System.fbEnabled) {                    // disabled by a restart (UI, Load Config)
         if (shown) Fb_Toggle();
+        text_input_update();
         return;
     }
     if ((texW != System.fbWidth) || (texH != System.fbHeight)) {    // new size (restart)
@@ -753,18 +1088,45 @@ void Fb_Draw(void) {
     next = t + FB_DRAW_MS;
     // the texture is converted only when the VRAM or the palette changed, but it is presented
     // at every pass: a window left without presentation for a few seconds is dimmed (macOS)
-    if (Fb_Dirty || force) {
+    if ((Fb_Dirty || force) && System.ram) {
         Fb_Dirty = 0;                           // before the copy: a later write is seen next time
-        force = false;
-        void *pixels;
-        int pitch;
-        if (System.ram && SDL_LockTexture(tex, NULL, &pixels, &pitch)) {
-            convert((BYTE *)pixels, pitch);
-            SDL_UnlockTexture(tex);
+        if (Fb_FullDirty || force) {            // palette, ENABLE, reset, new texture, expose
+            Fb_FullDirty = 0;
+            force = false;
+            memset(Fb_DirtyMap, 0, ((System.fbSize - 1) >> FB_GRAN_SHIFT) + 1);
+            update_rows(0, System.fbHeight);
+            rowsConverted += System.fbHeight;
+        } else {
+            update_dirty();                     // s86: only the rows written since the last pass
         }
     }
+#ifdef FB_STATS
+    static Uint64 st = 0;
+    if (t >= st + 1000) {
+        if (st) fprintf(stderr, "Framebuffer: %d rows/s converted (%d per screen)\n", rowsConverted, System.fbHeight);
+        rowsConverted = 0;
+        st = t;
+    }
+#endif
     SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
     SDL_RenderClear(ren);
     SDL_RenderTexture(ren, tex, NULL, NULL);
     SDL_RenderPresent(ren);
+}
+
+// s94: snapshot of the EMFB / EMKM state (the VRAM is saved with the RAM)
+void Fb_Snapshot(SNAP *s) {
+    struct { BYTE pal[256][3], palIndex, enable, irqEnable, mouseMode; int head, tail, abs; FB_EVENT fifo[FIFO_SIZE]; } v;
+    memset(&v, 0, sizeof(v));
+    memcpy(v.pal, pal, sizeof(pal));
+    v.palIndex = palIndex; v.enable = enable; v.irqEnable = irqEnable; v.mouseMode = mouseMode;
+    v.head = SDL_GetAtomicInt(&fifoHead); v.tail = SDL_GetAtomicInt(&fifoTail); v.abs = SDL_GetAtomicInt(&mouseAbs);
+    memcpy(v.fifo, fifo, sizeof(fifo));
+    Snapshot_Data(s, "FB", &v, sizeof(v));
+    if (Snapshot_Mode(s) != SNAP_LOAD) return;
+    memcpy(pal, v.pal, sizeof(pal));
+    for (int i = 0; i < 256; i++) lut8_set(i);
+    palIndex = v.palIndex; enable = v.enable; irqEnable = v.irqEnable; mouseMode = v.mouseMode;
+    memcpy(fifo, v.fifo, sizeof(fifo));
+    SDL_SetAtomicInt(&fifoHead, v.head); SDL_SetAtomicInt(&fifoTail, v.tail); SDL_SetAtomicInt(&mouseAbs, v.abs);
 }

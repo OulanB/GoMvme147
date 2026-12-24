@@ -33,14 +33,14 @@ static WORD __format20[256] = {
 #endif
 
 // STOP #
-void _OP_stop30(const OP *ope) {
+void _OP_stop30(CPU30 *c30, const OP *ope) {
     cpu->SR.sr = cpu->s.data.w[0] & cpu->SRmask;
-    doSSP30();
+    doSSP30(c30);
     cpu->state = STOP;                          // now wait for an IPL
 }
 
 // RTE
-void _OP_rte30(const OP *ope) {
+void _OP_rte30(CPU30 *c30, const OP *ope) {
 WORD sr_copy;
     WORD ssw;
     WORD data;
@@ -53,40 +53,40 @@ WORD sr_copy;
 rte_again:
     ssp = cpu->R[15].l;                     // save ssp to restore later if problem
     POPW(sr_copy);                                      // +$00    pop sr copy
-    if (System.bus != BUS_OK) goto error20;
+    if (cpu->bus != BUS_OK) goto error20;
     INC2SP;
     POPL(cpu->PC);                                     // +$02 pop PC ... can be changed later
-    if (System.bus != BUS_OK) goto error20;
+    if (cpu->bus != BUS_OK) goto error20;
     INC4SP;
     POPW(format);                                       // +$06    pop format
-    if (System.bus != BUS_OK) goto error20;
+    if (cpu->bus != BUS_OK) goto error20;
     INC2SP;
     switch ((format >> 12) & 0x0F) {
         case 0:                        // format 0, done
             break;
         case 1:
             cpu->SR.sr = sr_copy & cpu->SRmask;
-            doSSP30();
+            doSSP30(c30);
             goto rte_again;
         case 2:
             POPL(ldata);                                // +$08 pop instruction address ... not used here
-            if (System.bus != BUS_OK) goto error20;
+            if (cpu->bus != BUS_OK) goto error20;
             INC4SP;
             break;
         case 9:
             POPL(ldata);                                // +$08 pop instruction address ... not used here
-            if (System.bus != BUS_OK) goto error20;
+            if (cpu->bus != BUS_OK) goto error20;
             INC4SP;
             POPL(ldata);                                // +$0C pop internal registers ... not used here
-            if (System.bus != BUS_OK) goto error20;
+            if (cpu->bus != BUS_OK) goto error20;
             INC4SP;
             POPL(ldata);                                // +$10 pop internal registers ... not used here
-            if (System.bus != BUS_OK) goto error20;
+            if (cpu->bus != BUS_OK) goto error20;
             INC4SP;
             break;
         case 10:
             POPW(data);                                // +$08 pop internal register
-            if (System.bus != BUS_OK) goto error20;
+            if (cpu->bus != BUS_OK) goto error20;
             INC2SP;
             POPW(ssw);                                 // +$0A pop special status word
 #ifdef DEBUG_SSW
@@ -95,22 +95,22 @@ rte_again:
                 fprintf(debugFd, "pop Ssw %04X at %08X\n", ssw, m68k->R[15].l);
             }
 #endif
-            if (System.bus != BUS_OK) goto error20;
+            if (cpu->bus != BUS_OK) goto error20;
             INC2SP;
             POPL(ldata);                                // +$0C pop pipe stages
-            if (System.bus != BUS_OK) goto error20;
+            if (cpu->bus != BUS_OK) goto error20;
             INC4SP;
             POPL(ldata);                                // +$10 pop data cycle fault address
-            if (System.bus != BUS_OK) goto error20;
+            if (cpu->bus != BUS_OK) goto error20;
             INC4SP;
             POPL(ldata);                                // +$14 pop internal registers
-            if (System.bus != BUS_OK) goto error20;
+            if (cpu->bus != BUS_OK) goto error20;
             INC4SP;
             POPL(ldata);                                // +$18 pop data output buffer
-            if (System.bus != BUS_OK) goto error20;
+            if (cpu->bus != BUS_OK) goto error20;
             INC4SP;
             POPL(ldata);                             // +$1C pop real PC
-            if (System.bus != BUS_OK) goto error20;
+            if (cpu->bus != BUS_OK) goto error20;
             INC4SP;
             if ((ssw & 0x3100)) { // do the re-run
                 cpu->PC = ldata;
@@ -131,7 +131,7 @@ rte_again:
             break;
         case 11:
             POPW(data);                                // +$08 pop internal register
-            if (System.bus != BUS_OK) goto error20;
+            if (cpu->bus != BUS_OK) goto error20;
             INC2SP;
             POPW(ssw);                                 // +$0A pop special status word
 #ifdef DEBUG_SSW
@@ -140,50 +140,50 @@ rte_again:
                 fprintf(debugFd, "pop Ssw %04X at %08X\n", ssw, m68k->R[15].l);
             }
 #endif
-            if (System.bus != BUS_OK) goto error20;
+            if (cpu->bus != BUS_OK) goto error20;
             INC2SP;
             POPL(ldata);                                // +$0C pop pipe stages
-            if (System.bus != BUS_OK) goto error20;
+            if (cpu->bus != BUS_OK) goto error20;
             INC4SP;
             POPL(ldata);                                // +$10 pop data cycle fault address
-            if (System.bus != BUS_OK) goto error20;
+            if (cpu->bus != BUS_OK) goto error20;
             INC4SP;
             POPL(ldata);                                // +$14 pop internal registers
-            if (System.bus != BUS_OK) goto error20;
+            if (cpu->bus != BUS_OK) goto error20;
             INC4SP;
             POPL(ldata);                                // +$18 pop data output buffer
-            if (System.bus != BUS_OK) goto error20;
+            if (cpu->bus != BUS_OK) goto error20;
             INC4SP;
             POPL(nextPC);                               // +$1C internal: next PC (s76)
-            if (System.bus != BUS_OK) goto error20;
+            if (cpu->bus != BUS_OK) goto error20;
             INC4SP;
             POPL(ldata);                                // +$20 pop internal registers
-            if (System.bus != BUS_OK) goto error20;
+            if (cpu->bus != BUS_OK) goto error20;
             INC4SP;
             POPL(ldata);                                // +$24 pop stage b address
-            if (System.bus != BUS_OK) goto error20;
+            if (cpu->bus != BUS_OK) goto error20;
             INC4SP;
             POPL(ldata);                                // +$28 pop internal registers
-            if (System.bus != BUS_OK) goto error20;
+            if (cpu->bus != BUS_OK) goto error20;
             INC4SP;
             POPL(ldata);                                // +$2C pop data input buffer
-            if (System.bus != BUS_OK) goto error20;
+            if (cpu->bus != BUS_OK) goto error20;
             INC4SP;
             POPL(ldata);                                // +$30 pop internal registers
-            if (System.bus != BUS_OK) goto error20;
+            if (cpu->bus != BUS_OK) goto error20;
             INC4SP;
             POPW(data);                                 // +$34 pop internal register
-            if (System.bus != BUS_OK) goto error20;
+            if (cpu->bus != BUS_OK) goto error20;
             INC2SP;
             POPW(data);                                 // +$36 pop version
-            if (System.bus != BUS_OK) goto error20;
+            if (cpu->bus != BUS_OK) goto error20;
             INC2SP;
             if (data != 0x1C00) {cpu->vector = 14; goto error20;}
             POPW(sr_copy);                              // +$38 pop previous sr
-            if (System.bus != BUS_OK) goto error20;
+            if (cpu->bus != BUS_OK) goto error20;
             INC2SP;
             POPL(ldata);                                // +$3A pop previous PC for restart instruction
-            if (System.bus != BUS_OK) goto error20;
+            if (cpu->bus != BUS_OK) goto error20;
             INC4SP;
             if (ssw & 0x3100) { // for re-run
                 cpu->PC= ldata;
@@ -204,13 +204,13 @@ rte_again:
                 fprintf(stderr, "%06X(%04X) %s\n", cpu->PC, cpu->vector << 2, __buf); */
             }
             POPL(cpu->R[16].l);                        // +$3E pop previous USP for restart
-            if (System.bus != BUS_OK) goto error20;
+            if (cpu->bus != BUS_OK) goto error20;
             INC4SP;
             POPW(data);                                 // +$42 pop saved A regs numbers
-            if (System.bus != BUS_OK) goto error20;
+            if (cpu->bus != BUS_OK) goto error20;
             INC2SP;
             POPL(ldata);                                // +$44 pop saved ead reg
-            if (System.bus != BUS_OK) goto error20;
+            if (cpu->bus != BUS_OK) goto error20;
             INC4SP;
             reg = (BYTE)(data & 0xF);                       // ead
             if ((reg > 7) && rerun) {                                      //  only for A regs
@@ -225,7 +225,7 @@ rte_again:
                 }
             }
             POPL(ldata);                                // +$48 pop saved eas reg
-            if (System.bus != BUS_OK) goto error20;
+            if (cpu->bus != BUS_OK) goto error20;
             INC4SP;
             reg = (BYTE)((data >> 8) & 0xF);                // eas
             if ((reg > 7) && rerun) {                                      // only for A regs
@@ -240,7 +240,7 @@ rte_again:
                 }
             }
             POPW(data);                                 // +$4C pop SFC,DFC usefull ???
-            if (System.bus != BUS_OK) goto error20;
+            if (cpu->bus != BUS_OK) goto error20;
             INC2SP;
             cpu->SFC = (BYTE)(data & 0x07);
             cpu->DFC = (BYTE)((data >> 8) & 0x07);
@@ -260,7 +260,7 @@ rte_again:
     }
     
     cpu->SR.sr = sr_copy & cpu->SRmask;
-    doSSP30();
+    doSSP30(c30);
     //        fprintf(stderr, "%08X RTE -> %08X %08X %08X ok\n", System.saveCpu.PC, m68k->PC, m68k->A[7].l, m68k->A[8].l);
     return;
 error20:
@@ -273,16 +273,16 @@ error20:
 // not correct, MOVES.L A0,(A0)+ should store A0+4 at (A0) .... but not very usefull ???
 //
 
-void _OP_moves30(const OP *ope) {
+void _OP_moves30(CPU30 *c30, const OP *ope) {
     BYTE fc = cpu->fc;
     BYTE reg = cpu->s.data.w[0] >> 12;
     if (cpu->s.data.w[0] & 0x0800) {  // write reg to ea
         cpu->fc = cpu->DFC;
-        put30(&cpu->R[reg].b[0], cpu->d.addr.l, ope->ead.isize);
+        put30(c30, &cpu->R[reg].b[0], cpu->d.addr.l, ope->ead.isize);
         cpu->fc = fc;
     } else {                            // read from Ea
         cpu->fc = cpu->SFC;
-        get30(&cpu->result.b[0], cpu->d.addr.l, ope->ead.isize);
+        get30(c30, &cpu->result.b[0], cpu->d.addr.l, ope->ead.isize);
         cpu->fc = fc;
         if (reg > 7) {                      // to An
             switch (ope->ead.isize) {
@@ -324,7 +324,7 @@ void _OP_moves30(const OP *ope) {
     }
 }
 
-void __attribute__((noinline, cold)) exception30(BYTE startop) {
+void __attribute__((noinline, cold)) exception30(CPU30 *c30, BYTE startop) {
     WORD sr_copy;
     if (cpu->excPre) {                      // failed read of the extension word (FPU/PMMU): before the start
         startop = true;
@@ -332,12 +332,12 @@ void __attribute__((noinline, cold)) exception30(BYTE startop) {
     }
 exception_vect:
 #ifdef DEBUG_INS
-//    if ((System.bus == BUS_ERROR) && (System.lastMEM == 0x00000014)) {
+//    if ((cpu->bus == BUS_ERROR) && (cpu->lastMEM == 0x00000014)) {
 //        fprintf(stderr, "=== fault at 0x14: last %d instructions ===\n", 256);
 //        dump_mem_system();
 //    }
 #endif
-    cpu->vector = (System.bus == BUS_ERROR) ? 2 : (System.bus == ADDRESS_ERROR) ? 3 : cpu->vector;
+    cpu->vector = (cpu->bus == BUS_ERROR) ? 2 : (cpu->bus == ADDRESS_ERROR) ? 3 : cpu->vector;
 /*
     fprintf(stderr, "execption %d\n", cpu->vector);
     if (cpu->vector == 4) {
@@ -347,7 +347,7 @@ exception_vect:
  */
     
 #ifdef DEBUG_TRANSLATE
-    if (System.bus != BUS_OK) {     // op failed ??
+    if (cpu->bus != BUS_OK) {     // op failed ??
         if ((__translate_failed) && cpu->readyAlt) {
             if (cpu->ssw & 0xF000) {
 #ifdef DEBUG_DURING
@@ -368,9 +368,9 @@ exception_vect:
 //                if (!startop) {
                     WORD ix = svg_ix-1;
                     Cpu30_Disassemble(svg[ix].PC, svg[ix].fc, __buf, true);
-                    fprintf(stderr, "during %08X(%04X) %s access error(%d) at %08X %c\n", svg[ix].PC, svg[ix].SR.sr, __buf, System.bus, System.lastMEM, System.lastRW ? 'R' : 'W');
+                    fprintf(stderr, "during %08X(%04X) %s access error(%d) at %08X %c\n", svg[ix].PC, svg[ix].SR.sr, __buf, cpu->bus, cpu->lastMEM, cpu->lastRW ? 'R' : 'W');
 //                    if (System.debug) {
-//                        fprintf(System.debug, "during %08X(%04X) %s access error(%d) at %08X %c\n", svg[ix].PC, svg[ix].SR.sr, __buf, System.bus, System.lastMEM, System.lastRW ? 'R' : 'W');
+//                        fprintf(System.debug, "during %08X(%04X) %s access error(%d) at %08X %c\n", svg[ix].PC, svg[ix].SR.sr, __buf, cpu->bus, cpu->lastMEM, cpu->lastRW ? 'R' : 'W');
 //                    }
 //                }
 #endif
@@ -378,7 +378,7 @@ exception_vect:
 //        } else {
 //            WORD ix = svg_ix-1;
 //            Cpu30_Disassemble(svg[ix].PC, svg[ix].fc, __buf, true);
-//            fprintf(stderr, "during %08X(%04X) %s bus error(%d) at %08X %c\n", svg[ix].PC, svg[ix].SR.sr, __buf, System.bus, System.lastMEM, System.lastRW ? 'R' : 'W');
+//            fprintf(stderr, "during %08X(%04X) %s bus error(%d) at %08X %c\n", svg[ix].PC, svg[ix].SR.sr, __buf, cpu->bus, cpu->lastMEM, cpu->lastRW ? 'R' : 'W');
         }
         __translate_failed = false;
 #ifdef DEBUG_VECTOR
@@ -392,7 +392,7 @@ exception_vect:
     }
 #endif
 
-    System.bus = BUS_OK;
+    cpu->bus = BUS_OK;
     cpu->state = EXCEPTION;
     cpu->lastVector = cpu->vector;
     cpu->excCount++;                                // debugger: stop on vector (debugger.c)
@@ -409,9 +409,9 @@ exception_vect:
 //    if ((cpu->vector << 2) < 0x10) {
 #ifdef DEBUG_020
         if (debugFd != NULL) {
-            fprintf(debugFd, "error %d at %06X/%02x\n", cpu->vector, System.lastMEM, System.lastRW);
+            fprintf(debugFd, "error %d at %06X/%02x\n", cpu->vector, cpu->lastMEM, cpu->lastRW);
         }
-        //fprintf(stderr, "error %d at %06X/%02x\n", cpu->vector, System.lastMEM, System.lastRW);
+        //fprintf(stderr, "error %d at %06X/%02x\n", cpu->vector, cpu->lastMEM, cpu->lastRW);
 #endif
 //    }
 
@@ -421,11 +421,11 @@ exception_vect:
     WORD sswfault = cpu->ssw;
 
     // interrupt: the stacked vector must be the one supplied by the IACK cycle
-    // (System.Io.vector), not the autovector 24+level; it is fetched BEFORE building the stack
+    // (cpu->irq.vector), not the autovector 24+level; it is fetched BEFORE building the stack
     bool isIrq = (cpu->vector > 24) && (cpu->vector < 32);
     if (isIrq) {
         cpu->SR.MASK = cpu->vector - 24;
-        cpu->vector = System.Io.vector;
+        cpu->vector = cpu->irq.vector;
 #ifdef DEBUG_IRQ30
     {
         static DWORD irqCount[256];
@@ -448,12 +448,12 @@ exception_vect:
 
     if ((format == 11) && startop) format = 10;     // start of op take format 10
     cpu->SR.S = 1;
-    doSSP30();
+    doSSP30(c30);
     cpu->SR.T1 = 0;
     cpu->SR.T0 = 0;
 //    if (format == 11) {
 //        Cpu30_Disassemble(System.saveCpu.PC, System.saveCpu.fc, __buf, true);
-//        fprintf(stderr, "error %d(%d) at %06X/%02x for %08X %s (PC:%08X)\n", cpu->vector, format, System.lastMEM, System.lastRW, System.saveCpu.PC, __buf,cpu->PC);
+//        fprintf(stderr, "error %d(%d) at %06X/%02x for %08X %s (PC:%08X)\n", cpu->vector, format, cpu->lastMEM, cpu->lastRW, System.saveCpu.PC, __buf,cpu->PC);
 //    }
 make_stack:
     switch (format) {
@@ -463,44 +463,44 @@ make_stack:
             break;
         case 2:                 // format 2
             DEC4SP; PUSHL(cpu->savedPC);                   // stack real PC            1 words
-            if (System.bus != BUS_OK) goto exception_vect;
+            if (cpu->bus != BUS_OK) goto exception_vect;
             break;
         case 9:                 // format 9
             DEC4SP; PUSHL(info);                                // stack internal registers 2 words
-            if (System.bus != BUS_OK) goto exception_vect;
+            if (cpu->bus != BUS_OK) goto exception_vect;
             DEC4SP; PUSHL(info);                                // stack internal registers 4 words
-            if (System.bus != BUS_OK) goto exception_vect;
+            if (cpu->bus != BUS_OK) goto exception_vect;
             DEC4SP; PUSHL(cpu->savedPC);                   // stack real PC            6 words
-            if (System.bus != BUS_OK) goto exception_vect;
+            if (cpu->bus != BUS_OK) goto exception_vect;
             break;
         case 10:                // format 10 address error or bus error start of instruction
             cpu->PC -= 4; // take care of stage B&C, HP-UX 9.x look at PC+4 for error when stage B&C faulted
             DEC4SP; PUSHL(cpu->savedPC);                        // +$1C stack real PC
-            if (System.bus != BUS_OK) { cpu->state = HALT; return; }
+            if (cpu->bus != BUS_OK) { cpu->state = HALT; return; }
             DEC4SP; PUSHL(info);                                // +$18 stack data output buffer
-            if (System.bus != BUS_OK) { cpu->state = HALT; return; }
+            if (cpu->bus != BUS_OK) { cpu->state = HALT; return; }
             DEC4SP; PUSHL(info);                                // +$14 stack internal registers
-            if (System.bus != BUS_OK) { cpu->state = HALT; return; }
-            DEC4SP; PUSHL(System.lastMEM);                      // +$10 stack cycle fault address
-            if (System.bus != BUS_OK) { cpu->state = HALT; return; }
+            if (cpu->bus != BUS_OK) { cpu->state = HALT; return; }
+            DEC4SP; PUSHL(cpu->lastMEM);                      // +$10 stack cycle fault address
+            if (cpu->bus != BUS_OK) { cpu->state = HALT; return; }
             DEC4SP; PUSHL(info);                                // +$0C stack instruction pipes C & B
-            if (System.bus != BUS_OK) { cpu->state = HALT; return; }
+            if (cpu->bus != BUS_OK) { cpu->state = HALT; return; }
             DEC2SP; PUSHW(sswfault);                            // +$0A stack special status word
-            if (System.bus != BUS_OK) { cpu->state = HALT; return; }
+            if (cpu->bus != BUS_OK) { cpu->state = HALT; return; }
             DEC2SP; PUSHW(data);                                // +$08 stack internal register
-            if (System.bus != BUS_OK) { cpu->state = HALT; return; }
+            if (cpu->bus != BUS_OK) { cpu->state = HALT; return; }
             break;
         case 11:                // format 11 address error or bus error middle of instruction
             DEC2SP; DEC4SP; DEC4SP; DEC4SP;                     // +$5A
             data = ((WORD)(cpu->DFC) << 8) | (WORD)(cpu->SFC);
             DEC2SP; PUSHW(data);                                // +$4C stack SFC DFC ??
-            if (System.bus != BUS_OK) { cpu->state = HALT; return; }
+            if (cpu->bus != BUS_OK) { cpu->state = HALT; return; }
             info = cpu->savedR[cpu->ope->eas.reg & 15].l;
             DEC4SP; PUSHL(info);// +$48 stack eas saved A reg
-            if (System.bus != BUS_OK) { cpu->state = HALT; return; }
+            if (cpu->bus != BUS_OK) { cpu->state = HALT; return; }
             info = cpu->savedR[cpu->ope->ead.reg & 15].l;
             DEC4SP; PUSHL(info);// +$44 stack ead saved A reg
-            if (System.bus != BUS_OK) { cpu->state = HALT; return; }
+            if (cpu->bus != BUS_OK) { cpu->state = HALT; return; }
             if ((cpu->ope->eas.imode == EA_IAI) || (cpu->ope->eas.imode == EA_IAD)) {
                 data = (WORD)(cpu->ope->eas.reg << 8);
             } else { data = 0x0000; }
@@ -508,43 +508,43 @@ make_stack:
                 data |= (WORD)(cpu->ope->ead.reg);
             } else { data |= 0x0000; }
             DEC2SP; PUSHW(data);                                // +$42 stack saved A regs numbers
-            if (System.bus != BUS_OK) { cpu->state = HALT; return; }
+            if (cpu->bus != BUS_OK) { cpu->state = HALT; return; }
             info = cpu->savedR[16].l;                           // USP from before the instruction
             DEC4SP; PUSHL(info);                                // +$3E stack initial USP
-            if (System.bus != BUS_OK) { cpu->state = HALT; return; }
+            if (cpu->bus != BUS_OK) { cpu->state = HALT; return; }
             DEC4SP; PUSHL(cpu->savedPC);                   // +$3A stack initial PC
-            if (System.bus != BUS_OK) { cpu->state = HALT; return; }
+            if (cpu->bus != BUS_OK) { cpu->state = HALT; return; }
             DEC2SP; PUSHW(cpu->savedSR);                // +$38 stack initial sr
-            if (System.bus != BUS_OK) { cpu->state = HALT; return; }
+            if (cpu->bus != BUS_OK) { cpu->state = HALT; return; }
             data = 0x1C00;
             DEC2SP; PUSHW(data);                                // +$36 stack version
-            if (System.bus != BUS_OK) { cpu->state = HALT; return; }
+            if (cpu->bus != BUS_OK) { cpu->state = HALT; return; }
             DEC2SP; PUSHW(data);                                // +$34 stack internal registers
-            if (System.bus != BUS_OK) { cpu->state = HALT; return; }
+            if (cpu->bus != BUS_OK) { cpu->state = HALT; return; }
             DEC4SP; PUSHL(info);                                // +$30 stack internal registers
-            if (System.bus != BUS_OK) { cpu->state = HALT; return; }
+            if (cpu->bus != BUS_OK) { cpu->state = HALT; return; }
             DEC4SP; PUSHL(cpu->s.data.l);                 // +$2C stack data input buffer
-            if (System.bus != BUS_OK) { cpu->state = HALT; return; }
+            if (cpu->bus != BUS_OK) { cpu->state = HALT; return; }
             DEC4SP; PUSHL(info);                                // +$28 stack internal registers
-            if (System.bus != BUS_OK) { cpu->state = HALT; return; }
-            DEC4SP; PUSHL(System.lastMEM);                      // +$24 stack stage B address
-            if (System.bus != BUS_OK) { cpu->state = HALT; return; }
+            if (cpu->bus != BUS_OK) { cpu->state = HALT; return; }
+            DEC4SP; PUSHL(cpu->lastMEM);                      // +$24 stack stage B address
+            if (cpu->bus != BUS_OK) { cpu->state = HALT; return; }
             DEC4SP; PUSHL(info);                                // +$20 stack internal registers
-            if (System.bus != BUS_OK) { cpu->state = HALT; return; }
+            if (cpu->bus != BUS_OK) { cpu->state = HALT; return; }
             DEC4SP; PUSHL(cpu->PC);                             // +$1C internal: next PC (RTE without rerun)
-            if (System.bus != BUS_OK) { cpu->state = HALT; return; }
+            if (cpu->bus != BUS_OK) { cpu->state = HALT; return; }
             DEC4SP; PUSHL(info);                                // +$18 stack data output buffer
-            if (System.bus != BUS_OK) { cpu->state = HALT; return; }
+            if (cpu->bus != BUS_OK) { cpu->state = HALT; return; }
             DEC4SP; PUSHL(info);                                // +$14 stack internal registers
-            if (System.bus != BUS_OK) { cpu->state = HALT; return; }
-            DEC4SP; PUSHL(System.lastMEM);                      // +$10 stack cycle fault address
-            if (System.bus != BUS_OK) { cpu->state = HALT; return; }
+            if (cpu->bus != BUS_OK) { cpu->state = HALT; return; }
+            DEC4SP; PUSHL(cpu->lastMEM);                      // +$10 stack cycle fault address
+            if (cpu->bus != BUS_OK) { cpu->state = HALT; return; }
             DEC4SP; PUSHL(info);                                // +$0C stack instruction pipes C & B
-            if (System.bus != BUS_OK) { cpu->state = HALT; return; }
+            if (cpu->bus != BUS_OK) { cpu->state = HALT; return; }
             DEC2SP; PUSHW(sswfault);                            // +$0A stack special status word
-            if (System.bus != BUS_OK) { cpu->state = HALT; return; }
+            if (cpu->bus != BUS_OK) { cpu->state = HALT; return; }
             DEC2SP; PUSHW(data);                                // +$08 stack internal register
-            if (System.bus != BUS_OK) { cpu->state = HALT; return; }
+            if (cpu->bus != BUS_OK) { cpu->state = HALT; return; }
             break;
         default:
             fprintf(stderr, "wrong format at exception, not normal\n");
@@ -553,29 +553,29 @@ make_stack:
     }
     data = (format << 12) | (cpu->vector << 2);
     DEC2SP; PUSHW(data);                                        // +$06 stack format & offset
-    // System.dcycles += 2;
-    if (System.bus != BUS_OK) goto exception_vect;
+    // cpu->dcycles += 2;
+    if (cpu->bus != BUS_OK) goto exception_vect;
     // Format B (fault in the middle of an instruction): the PC at +$02 is the address of the
     // faulted instruction, as on a real 68030. Linux looks it up in its exception table
     // (copy_from_user: the fixup entry is on the MOVES); with the next PC there, a fault in
     // an atomic user copy (page faults disabled) was a kernel Oops (s76).
     info = (format == 11) ? cpu->savedPC : cpu->PC;
     DEC4SP; PUSHL(info);                                       // +$02 stack PC
-    // System.dcycles += 3;
-    if (System.bus != BUS_OK) goto exception_vect;
+    // cpu->dcycles += 3;
+    if (cpu->bus != BUS_OK) goto exception_vect;
     DEC2SP; PUSHW(sr_copy);                                     // +$00 stack saved SR
-    // System.dcycles += 2;
-    if (System.bus != BUS_OK) goto exception_vect;
+    // cpu->dcycles += 2;
+    if (cpu->bus != BUS_OK) goto exception_vect;
 
     if (isIrq && cpu->SR.M) {                                   // create the throwaway exception stack
         format = 1;
         sr_copy = cpu->SR.sr;                                       // just get S bit set
         cpu->SR.M = 0;
-        doSSP30();
+        doSSP30(c30);
         goto make_stack;                                            // same vector in the format 1 frame
     }
     
-    get30((BYTE *)(&cpu->PC), (DWORD) (cpu->VBR+(cpu->vector << 2)), 4);
-    // System.dcycles += 3;
-    if (System.bus != BUS_OK) goto exception_vect;
+    get30(c30, (BYTE *)(&cpu->PC), (DWORD) (cpu->VBR+(cpu->vector << 2)), 4);
+    // cpu->dcycles += 3;
+    if (cpu->bus != BUS_OK) goto exception_vect;
 }

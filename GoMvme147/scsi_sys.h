@@ -63,6 +63,8 @@ typedef struct {
     BYTE        new_medium;                     // when a new medium is inserted
     BYTE        lifname[8];
     char        name[MAX_PATH];                 // name
+    char        snapFile[MAX_PATH];             // s94: not empty: private mapping of this disk of a snapshot
+                                                // (writes stay in memory), name is still the user's image
     char        inquiry_data[512];              // meta data of disc ?
 } SCSI_DISC;
 

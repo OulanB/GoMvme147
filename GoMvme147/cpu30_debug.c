@@ -23,8 +23,8 @@ WORD svg_wait = 0;
 
 void dump_mem_system(void) {
 #ifdef DEBUG_INS
-//    Cpu30_Disassemble(System.Cpu.savedPC, cpu->fc, __buf, true);
-//    fprintf(stderr, "error %02X at %08X %s\n", cpu->vector, System.Cpu.savedPC, __buf);
+//    Cpu30_Disassemble(c30->Cpu.savedPC, cpu->fc, __buf, true);
+//    fprintf(stderr, "error %02X at %08X %s\n", cpu->vector, c30->Cpu.savedPC, __buf);
 //    WORD linea = PeekWORD(cpu->savedPC, cpu->fc);
 //    WORD data = PeekWORD(cpu->savedPC+2, cpu->fc);
 //    fprintf(stderr, "68020 exception %04X (%04X) %08X %04X %04X\n", cpu->vector, linea, cpu->savedPC, cpu->lastOp, data);
@@ -69,12 +69,12 @@ void dump_mem_system(void) {
 #include <math.h>
 
 // Cold paths of Cpu30_DoOp, moved out to lighten the hot path prologue/epilogue
-void __attribute__((noinline, cold)) desass30(void) {
+void __attribute__((noinline, cold)) desass30(CPU30 *c30) {
             if (debugFd != NULL) {
                 Cpu30_Disassemble(cpu->savedPC, cpu->fc, __buf, true);
                 fprintf(debugFd, "%08X(%04X)D0:%08X,%08X,%08X,%08X,%08X,%08X,%08X,%08X A0:%08X,%08X,%08X,%08X,%08X,%08X,%08X,%08X %s\n", cpu->savedPC, cpu->SR.sr, cpu->R[0].l, cpu->R[1].l, cpu->R[2].l, cpu->R[3].l, cpu->R[4].l, cpu->R[5].l, cpu->R[6].l, cpu->R[7].l, cpu->R[8].l, cpu->R[9].l, cpu->R[10].l, cpu->R[11].l, cpu->R[12].l, cpu->R[13].l, cpu->R[14].l, cpu->R[15].l, __buf);
                 // fprintf(stderr, "%08X(%04X)D0:%08X,%08X,%08X,%08X,%08X,%08X,%08X,%08X A0:%08X,%08X,%08X,%08X,%08X,%08X,%08X,%08X %s\n", cpu->savedPC, cpu->SR.sr, cpu->R[0].l, cpu->R[1].l, cpu->R[2].l, cpu->R[3].l, cpu->R[4].l, cpu->R[5].l, cpu->R[6].l, cpu->R[7].l, cpu->R[8].l, cpu->R[9].l, cpu->R[10].l, cpu->R[11].l, cpu->R[12].l, cpu->R[13].l, cpu->R[14].l, cpu->R[15].l, __buf);
-                // fprintf(debugFd, "           %9.4Lf %9.4Lf %9.4Lf %9.4Lf %9.4Lf %9.4Lf %9.4Lf %9.4Lf\n", System.Fpu.R[0], System.Fpu.R[1], System.Fpu.R[2], System.Fpu.R[3], System.Fpu.R[4], System.Fpu.R[5], System.Fpu.R[6], System.Fpu.R[7]);
+                // fprintf(debugFd, "           %9.4Lf %9.4Lf %9.4Lf %9.4Lf %9.4Lf %9.4Lf %9.4Lf %9.4Lf\n", c30->Fpu.R[0], c30->Fpu.R[1], c30->Fpu.R[2], c30->Fpu.R[3], c30->Fpu.R[4], c30->Fpu.R[5], c30->Fpu.R[6], c30->Fpu.R[7]);
             } else {
                 Cpu30_Disassemble(cpu->savedPC, cpu->fc, __buf, true);
                 fprintf(stderr, "%08X(%04X)D0:%08X,%08X,%08X,%08X,%08X,%08X,%08X,%08X A0:%08X,%08X,%08X,%08X,%08X,%08X,%08X,%08X %s\n", cpu->savedPC, cpu->SR.sr, cpu->R[0].l, cpu->R[1].l, cpu->R[2].l, cpu->R[3].l, cpu->R[4].l, cpu->R[5].l, cpu->R[6].l, cpu->R[7].l, cpu->R[8].l, cpu->R[9].l, cpu->R[10].l, cpu->R[11].l, cpu->R[12].l, cpu->R[13].l, cpu->R[14].l, cpu->R[15].l, __buf);
@@ -84,13 +84,13 @@ void __attribute__((noinline, cold)) desass30(void) {
 
 // exception: startop true = before the instruction starts (format 11 -> 10)
 
-void __attribute__((noinline, cold)) finish30(void) {
+void __attribute__((noinline, cold)) finish30(CPU30 *c30) {
     if (cpu->desassOne > 0) {
         Cpu30_Disassemble(cpu->savedPC, cpu->fc, __buf, true);
         fprintf(stderr, "%08X(%04X) %s\n", cpu->savedPC, cpu->savedSR, __buf);
         fprintf(stderr, "D0:%08X,%08X,%08X,%08X,%08X,%08X,%08X,%08X A0:%08X,%08X,%08X,%08X,%08X,%08X,%08X,%08X\n", cpu->R[0].l, cpu->R[1].l, cpu->R[2].l, cpu->R[3].l, cpu->R[4].l, cpu->R[5].l, cpu->R[6].l, cpu->R[7].l, cpu->R[8].l, cpu->R[9].l, cpu->R[10].l, cpu->R[11].l, cpu->R[12].l, cpu->R[13].l, cpu->R[14].l, cpu->R[15].l);
         fprintf(stderr, "D0:%08X,%08X,%08X,%08X,%08X,%08X,%08X,%08X A0:%08X,%08X,%08X,%08X,%08X,%08X,%08X,%08X\n", cpu->R[0].l, cpu->R[1].l, cpu->R[2].l, cpu->R[3].l, cpu->R[4].l, cpu->R[5].l, cpu->R[6].l, cpu->R[7].l, cpu->R[8].l, cpu->R[9].l, cpu->R[10].l, cpu->R[11].l, cpu->R[12].l, cpu->R[13].l, cpu->R[14].l, cpu->R[15].l);
-//        fprintf(stderr, "%9.4Lf %9.4Lf %9.4Lf %9.4Lf %9.4Lf %9.4Lf %9.4Lf %9.4Lf\n", System.Fpu.R[0], System.Fpu.R[1], System.Fpu.R[2], System.Fpu.R[3], System.Fpu.R[4], System.Fpu.R[5], System.Fpu.R[6], System.Fpu.R[7]);
+//        fprintf(stderr, "%9.4Lf %9.4Lf %9.4Lf %9.4Lf %9.4Lf %9.4Lf %9.4Lf %9.4Lf\n", c30->Fpu.R[0], c30->Fpu.R[1], c30->Fpu.R[2], c30->Fpu.R[3], c30->Fpu.R[4], c30->Fpu.R[5], c30->Fpu.R[6], c30->Fpu.R[7]);
         // dump_mem_system();
         
         cpu->desassOne--;

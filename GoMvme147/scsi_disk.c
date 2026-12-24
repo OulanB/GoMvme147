@@ -1608,6 +1608,7 @@ bool scsi_disk_eject(SCSI_DISC *disc) {
     disc->disk = NULL;
     disc->hsize = 0;
     disc->mmapUsed = false;
+    disc->snapFile[0] = 0;
     disc->cur_lba = 0xFFFFFFFF;
     return ok;
 }
@@ -1701,6 +1702,10 @@ bool scsi_disk_load(SCSI_DISC *disc, const char *filename, bool use_mmap) {
 bool scsi_disk_save(SCSI_DISC *disc) {
     if (disc->disk == NULL)
         return false;
+    if (disc->snapFile[0]) {                        // s94: never written back to the user's image
+        fprintf(stderr, "[SD] %s: disk of a snapshot, not saved (take another snapshot to keep it)\n", disc->name);
+        return false;
+    }
     if (disc->mmapUsed) {
         if (msync(disc->disk, disc->hsize, MS_SYNC) != 0) {
             fprintf(stderr, "[SD] msync %s: %s\n", disc->name, strerror(errno));

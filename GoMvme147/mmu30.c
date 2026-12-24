@@ -29,7 +29,7 @@
 
 static char __buf[512] __attribute__((unused));   // disassembly for messages
 
-static void updateP30(void) {
+static void updateP30(CPU30 *c30) {
     cpu->pageSize = (1 << cpu->TC.ps);
     cpu->pageMask = cpu->pageSize - 1;
 }
@@ -115,7 +115,7 @@ static const char *__p30_end_name[] __attribute__((unused)) = {   // traces MMU3
 static int __p30_trace_count = 0;
 #define P30_OUT (debugFd ? debugFd : stderr)
 
-static void p30_trace_walk(const char *what, BYTE fc, DWORD la, bool write, const P30Walk *w) {
+static void p30_trace_walk(CPU30 *c30, const char *what, BYTE fc, DWORD la, bool write, const P30Walk *w) {
     if (__p30_trace_count >= MMU30_TRACE_MAX) return;
     __p30_trace_count++;
     FILE *f = P30_OUT;
@@ -142,6 +142,9 @@ static void p30_trace_walk(const char *what, BYTE fc, DWORD la, bool write, cons
 // ----------------------------------------------------------------------------
 
 static inline DWORD p30_rd32(const BYTE *p) {           // big-endian read
+#ifdef CPU30_MT
+    if (!((uintptr_t)p & 3)) return __builtin_bswap32(__atomic_load_n((const uint32_t *)p, __ATOMIC_ACQUIRE));
+#endif
     return ((DWORD)p[0] << 24) | ((DWORD)p[1] << 16) | ((DWORD)p[2] << 8) | (DWORD)p[3];
 }
 
@@ -167,12 +170,12 @@ static inline bool p30_tt_hit(DWORD tt, BYTE fc, DWORD la, bool write) {
     return true;
 }
 
-static inline bool p30_tt_match(BYTE fc, DWORD la, bool write) {
+static inline bool p30_tt_match(CPU30 *c30, BYTE fc, DWORD la, bool write) {
     return p30_tt_hit(cpu->TT0.l, fc, la, write) || p30_tt_hit(cpu->TT1.l, fc, la, write);
 }
 
 // read a descriptor (4 or 8 bytes) in physical memory
-static bool p30_fetch(P30Walk *w, DWORD addr, BYTE size, DWORD *d0, DWORD *d1, BYTE **pp) {
+static bool p30_fetch(CPU30 *c30, P30Walk *w, DWORD addr, BYTE size, DWORD *d0, DWORD *d1, BYTE **pp) {
     BYTE *p = GetPtrMEM30NOMMU(addr);
     BYTE *p2 = (size == 8) ? GetPtrMEM30NOMMU(addr + 4) : p;
     w->lastDesc = addr;
@@ -180,7 +183,7 @@ static bool p30_fetch(P30Walk *w, DWORD addr, BYTE size, DWORD *d0, DWORD *d1, B
     *d0 = p30_rd32(p);
     *d1 = (size == 8) ? p30_rd32(p2) : 0;
     *pp = p;
-    System.dcycles += (size == 8) ? 4 : 2;
+    cpu->dcycles += (size == 8) ? 4 : 2;
     if (w->nlog < P30_LOG_MAX) {
         w->log[w->nlog].addr = addr;
         w->log[w->nlog].size = size;
@@ -191,14 +194,29 @@ static bool p30_fetch(P30Walk *w, DWORD addr, BYTE size, DWORD *d0, DWORD *d1, B
     return true;
 }
 
+#ifdef CPU30_MT
+// s98: other CPUs may change the descriptor at the same time. The bits are set only if it is still
+// `d0`, as with the locked cycle of the 68030; otherwise the table walk starts again.
+static bool p30_try_hist(CPU30 *c30, DWORD addr, BYTE *p, BYTE bits, DWORD d0) {
+    if ((d0 & bits) == bits) return true;
+    if (RomPtrMEM30NOMMU(addr)) return true;
+    cpu->dcycles += 2;
+    uint32_t e = __builtin_bswap32(d0);
+    return __atomic_compare_exchange_n((uint32_t *)p, &e, __builtin_bswap32(d0 | bits), false,
+                                       __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+}
+#define P30_SET_HIST(bits) do { if (!p30_try_hist(c30, addr, p, (bits), d0)) goto again; d0 |= (bits); } while (0)
+#else
 // sets bits (U = 0x08, M = 0x10) in the least significant byte of the 1st long word
 // (byte at address addr+3 in big-endian), no effect if the table is in ROM
-static inline void p30_set_hist(DWORD addr, BYTE *p, BYTE bits) {
+static inline void p30_set_hist(CPU30 *c30, DWORD addr, BYTE *p, BYTE bits) {
     if ((p[3] & bits) == bits) return;                  // already set: no write cycle
     if (RomPtrMEM30NOMMU(addr)) return;                 // write has no effect in ROM
     p[3] |= bits;
-    System.dcycles += 2;
+    cpu->dcycles += 2;
 }
+#define P30_SET_HIST(bits) p30_set_hist(c30, addr, p, (bits))
+#endif
 
 // ----------------------------------------------------------------------------
 //  Table walk (fig. 9-25 to 9-29)
@@ -208,7 +226,10 @@ static inline void p30_set_hist(DWORD addr, BYTE *p, BYTE bits) {
 
 enum { P30_STEP_FC, P30_STEP_INDEX, P30_STEP_INDIRECT };
 
-static void p30_walk(BYTE fc, DWORD la, bool write, int mode, BYTE maxLevel, P30Walk *w) {
+static void p30_walk(CPU30 *c30, BYTE fc, DWORD la, bool write, int mode, BYTE maxLevel, P30Walk *w) {
+#ifdef CPU30_MT
+again:
+#endif
     w->pa = la;
     w->fault = w->berr = w->lim = w->inv = w->sbit = w->sviol = false;
     w->wp = w->ci = w->m = false;
@@ -293,7 +314,7 @@ static void p30_walk(BYTE fc, DWORD la, bool write, int mode, BYTE maxLevel, P30
             w->end = P30_END_LEVEL;
             goto done;
         }
-        if (!p30_fetch(w, addr, size, &d0, &d1, &p)) {
+        if (!p30_fetch(c30, w, addr, size, &d0, &d1, &p)) {
             w->berr = true;
             w->end = P30_END_BUSERR;
             goto done;
@@ -328,12 +349,16 @@ static void p30_walk(BYTE fc, DWORD la, bool write, int mode, BYTE maxLevel, P30
             if (upd) {
                 BYTE bits = 0x08;                                   // U
                 if (write && !wpAll && !sViol) bits |= 0x10;        // M: never if WP or S violation
-                p30_set_hist(addr, p, bits);
+                P30_SET_HIST(bits);
             }
             w->wp   = wpAll;
             w->sbit = w->sbit || sHere;
             w->ci   = (d0 & 0x00000040) != 0;
+#ifdef CPU30_MT
+            w->m    = (d0 & 0x10) != 0;                             // value after update
+#else
             w->m    = (p[3] & 0x10) != 0;                           // value after update
+#endif
             if (sViol) {
                 w->sviol = true;
                 w->end = P30_END_SUPER;
@@ -377,7 +402,7 @@ static void p30_walk(BYTE fc, DWORD la, bool write, int mode, BYTE maxLevel, P30
             step = P30_STEP_INDIRECT;
             continue;
         }
-        if (upd) p30_set_hist(addr, p, 0x08);   // U
+        if (upd) P30_SET_HIST(0x08);            // U
         if (d0 & 0x00000004) w->wp = true;      // WP
         if (isLong && (d0 & 0x00000100)) {
             w->sbit = true;
@@ -398,7 +423,7 @@ done:
     if (w->fault) w->pa = la;
 #ifdef MMU30_TRACE_WALK
     if ((la >= MMU30_TRACE_LO) && (la <= MMU30_TRACE_HI))
-        p30_trace_walk("walk", fc, la, write, w);
+        p30_trace_walk(c30, "walk", fc, la, write, w);
 #endif
 }
 
@@ -411,9 +436,6 @@ done:
 //  Replacement: pseudo-LRU (timestamp), invalid entries first.
 // ============================================================================
 
-#ifndef P30_ATC_SIZE
-#define P30_ATC_SIZE 22
-#endif
 
 // 1: a faulting translation (invalid descriptor, limit, S, bus error)
 //     creates an entry with B = 1, like the real 68030 (the system must do
@@ -425,21 +447,7 @@ done:
 
 // #define MMU30_TRACE_ATC          // PFLUSH, FD, periodic statistics
 
-typedef struct {
-    bool  v;            // valid entry
-    BYTE  fc;           // function code (3 bits)
-    DWORD lpage;        // logical address & ~pageMask
-    DWORD ppage;        // physical address & ~pageMask
-    bool  b;            // bus error / invalid (B)
-    bool  wp;           // write protect (WP)
-    bool  m;            // modified page (M)
-    bool  ci;           // cache inhibit (CI)
-    DWORD stamp;        // for the pseudo-LRU
-} P30AtcEntry;
-
-static P30AtcEntry p30_atc[P30_ATC_SIZE];
-static DWORD p30_atc_clock = 0;
-static int   p30_atc_last = 0;              // last entry used (tried first)
+// entries, clock and last entry used: c30->Mmu (CPU30_MMU, mmu30.h), one ATC per CPU
 
 #ifdef MMU30_TRACE_ATC
 static unsigned long p30_atc_hits = 0, p30_atc_misses = 0, p30_atc_mupd = 0, p30_atc_flushes = 0;
@@ -450,18 +458,18 @@ static void p30_atc_stats(void) {
 }
 #endif
 
-static inline DWORD p30_pmask(void) {
+static inline DWORD p30_pmask(CPU30 *c30) {
     BYTE ps = (cpu->TC.l >> 20) & 0xF;
     return (ps >= 8) ? ((1u << ps) - 1) : 0xFF;
 }
 
-static P30AtcEntry *p30_atc_find(BYTE fc, DWORD lpage) {
-    P30AtcEntry *e = &p30_atc[p30_atc_last];
+static P30AtcEntry *p30_atc_find(CPU30 *c30, BYTE fc, DWORD lpage) {
+    P30AtcEntry *e = &Mmu->atc[Mmu->atcLast];
     if (e->v && e->lpage == lpage && e->fc == fc) return e;
     for (int i = 0; i < P30_ATC_SIZE; i++) {
-        e = &p30_atc[i];
+        e = &Mmu->atc[i];
         if (e->v && e->lpage == lpage && e->fc == fc) {
-            p30_atc_last = i;
+            Mmu->atcLast = i;
             return e;
         }
     }
@@ -469,18 +477,18 @@ static P30AtcEntry *p30_atc_find(BYTE fc, DWORD lpage) {
 }
 
 // loads (or replaces) the entry for (fc, lpage) with the result of a walk
-static P30AtcEntry *p30_atc_load(P30AtcEntry *e, BYTE fc, DWORD lpage, DWORD pmask, const P30Walk *w) {
+static P30AtcEntry *p30_atc_load(CPU30 *c30, P30AtcEntry *e, BYTE fc, DWORD lpage, DWORD pmask, const P30Walk *w) {
     if (e == NULL) {
         int victim = -1;
         DWORD oldest = 0;
         for (int i = 0; i < P30_ATC_SIZE; i++) {
-            if (!p30_atc[i].v) { victim = i; break; }
-            if ((victim < 0) || ((DWORD)(p30_atc_clock - p30_atc[i].stamp) > oldest)) {
+            if (!Mmu->atc[i].v) { victim = i; break; }
+            if ((victim < 0) || ((DWORD)(Mmu->atcClock - Mmu->atc[i].stamp) > oldest)) {
                 victim = i;
-                oldest = p30_atc_clock - p30_atc[i].stamp;
+                oldest = Mmu->atcClock - Mmu->atc[i].stamp;
             }
         }
-        e = &p30_atc[victim];
+        e = &Mmu->atc[victim];
     }
     e->v     = true;
     e->fc    = fc;
@@ -490,16 +498,16 @@ static P30AtcEntry *p30_atc_load(P30AtcEntry *e, BYTE fc, DWORD lpage, DWORD pma
     e->m     = w->m;
     e->ci    = w->ci;
     e->ppage = w->fault ? 0 : (w->pa & ~pmask);
-    e->stamp = ++p30_atc_clock;
-    p30_atc_last = (int)(e - p30_atc);
+    e->stamp = ++Mmu->atcClock;
+    Mmu->atcLast = (int)(e - Mmu->atc);
     return e;
 }
 
 // PFLUSHA, and flush by PMOVE (FD = 0) to TC, SRP, CRP, TT0, TT1
 
-void Mmu30_AtcFlushAll(void) {
-    Mem30_CacheFlush();
-    for (int i = 0; i < P30_ATC_SIZE; i++) p30_atc[i].v = false;
+void Mmu30_AtcFlushAll(CPU30 *c30) {
+    Mem30_CacheFlush(c30);
+    for (int i = 0; i < P30_ATC_SIZE; i++) Mmu->atc[i].v = false;
 #ifdef MMU30_TRACE_ATC
     p30_atc_flushes++;
 #endif
@@ -507,11 +515,11 @@ void Mmu30_AtcFlushAll(void) {
 
 // PFLUSH fc,#mask[,<ea>]: invalidates the entries whose FC bits selected
 // by the mask are equal; with <ea>, only the page of that address.
-void Mmu30_AtcFlush(BYTE fc, BYTE mask, bool useEa, DWORD la) {
-    Mem30_CacheFlush();
-    DWORD lpage = la & ~p30_pmask();
+void Mmu30_AtcFlush(CPU30 *c30, BYTE fc, BYTE mask, bool useEa, DWORD la) {
+    Mem30_CacheFlush(c30);
+    DWORD lpage = la & ~p30_pmask(c30);
     for (int i = 0; i < P30_ATC_SIZE; i++) {
-        P30AtcEntry *e = &p30_atc[i];
+        P30AtcEntry *e = &Mmu->atc[i];
         if (!e->v) continue;
         if (((e->fc ^ fc) & mask & 7) != 0) continue;
         if (useEa && (e->lpage != lpage)) continue;
@@ -529,16 +537,16 @@ void Mmu30_AtcFlush(BYTE fc, BYTE mask, bool useEa, DWORD la) {
 
 //
 // translation for an access (called by ReadMEM30 / WriteMEM30)
-// On a fault: System.bus = BUS_ERROR (exception generated by the caller)
+// On a fault: cpu->bus = BUS_ERROR (exception generated by the caller)
 //
-DWORD Mmu30_Translate(BYTE fc, DWORD la, bool write) {
+DWORD Mmu30_Translate(CPU30 *c30, BYTE fc, DWORD la, bool write) {
     if (fc == 7) return la;                         // CPU space: never translated
-    if (p30_tt_match(fc, la, write)) return la;     // transparent (independent of TC.E)
+    if (p30_tt_match(c30, fc, la, write)) return la;     // transparent (independent of TC.E)
     if ((cpu->TC.l & 0x80000000) == 0) return la;   // translation disabled
 
-    const DWORD pmask = p30_pmask();
+    const DWORD pmask = p30_pmask(c30);
     const DWORD lpage = la & ~pmask;
-    P30AtcEntry *e = p30_atc_find(fc, lpage);
+    P30AtcEntry *e = p30_atc_find(c30, fc, lpage);
 
     // ATC miss, or write to a page whose M = 0 (neither B nor WP):
     // table walk (sets U/M), then the entry is (re)loaded
@@ -548,24 +556,24 @@ DWORD Mmu30_Translate(BYTE fc, DWORD la, bool write) {
         if (e) p30_atc_mupd++; else p30_atc_misses++;
         p30_atc_stats();
 #endif
-        p30_walk(fc, la, write, P30_MODE_TRANSLATE, 7, &w);
+        p30_walk(c30, fc, la, write, P30_MODE_TRANSLATE, 7, &w);
 #if !MMU30_ATC_CACHE_FAULTS
         if (w.fault) {
             if (e) e->v = false;
-            System.bus = BUS_ERROR;
+            cpu->bus = BUS_ERROR;
 #ifdef MMU30_TRACE_FAULT
-            p30_trace_walk("FAULT", fc, la, write, &w);
+            p30_trace_walk(c30, "FAULT", fc, la, write, &w);
 #endif
             return la;
         }
 #endif
-        e = p30_atc_load(e, fc, lpage, pmask, &w);
+        e = p30_atc_load(c30, e, fc, lpage, pmask, &w);
 #ifdef MMU30_TRACE_FAULT
         if (e->b || (write && e->wp))
-            p30_trace_walk(e->b ? "FAULT" : "FAULT-WP", fc, la, write, &w);
+            p30_trace_walk(c30, e->b ? "FAULT" : "FAULT-WP", fc, la, write, &w);
 #endif
     } else {
-        e->stamp = ++p30_atc_clock;
+        e->stamp = ++Mmu->atcClock;
 #ifdef MMU30_TRACE_ATC
         p30_atc_hits++;
         p30_atc_stats();
@@ -582,7 +590,7 @@ DWORD Mmu30_Translate(BYTE fc, DWORD la, bool write) {
     }
 
     if (e->b || (write && e->wp)) {
-        System.bus = BUS_ERROR;
+        cpu->bus = BUS_ERROR;
         return la;
     }
     return e->ppage | (la & pmask);
@@ -592,17 +600,17 @@ DWORD Mmu30_Translate(BYTE fc, DWORD la, bool write) {
 // translation without side effects (debugger, disassembler, Peek)
 // returns 0xFFFFFFFF if no translation (expected by PeekMEM30MMU)
 //
-DWORD Mmu30_FindTranslate(BYTE fc, DWORD la, bool write) {
+DWORD Mmu30_FindTranslate(CPU30 *c30, BYTE fc, DWORD la, bool write) {
     if (fc == 7) return la;
-    if (p30_tt_match(fc, la, write)) return la;
+    if (p30_tt_match(c30, fc, la, write)) return la;
     if ((cpu->TC.l & 0x80000000) == 0) return la;
-    const DWORD pmask = p30_pmask();
-    P30AtcEntry *e = p30_atc_find(fc, la & ~pmask);  // does not modify the LRU
+    const DWORD pmask = p30_pmask(c30);
+    P30AtcEntry *e = p30_atc_find(c30, fc, la & ~pmask);  // does not modify the LRU
     if (e && !e->b) return e->ppage | (la & pmask);
     P30Walk w;
-    p30_walk(fc, la, write, P30_MODE_PEEK, 7, &w);
+    p30_walk(c30, fc, la, write, P30_MODE_PEEK, 7, &w);
     if (w.fault) {
-        System.bus = BUS_ERROR;                     // like the old code (Peek restores System.bus)
+        cpu->bus = BUS_ERROR;                     // like the old code (Peek restores cpu->bus)
         return 0xFFFFFFFF;
     }
     return w.pa;
@@ -612,21 +620,21 @@ DWORD Mmu30_FindTranslate(BYTE fc, DWORD la, bool write) {
 // Debugger: table walk without side effects (no U / M update, no ATC change, cycles restored),
 // with the list of the descriptors read.
 //
-void Mmu30_DebugWalk(BYTE fc, DWORD la, bool write, MMU30_WALKINFO *out) {
+void Mmu30_DebugWalk(CPU30 *c30, BYTE fc, DWORD la, bool write, MMU30_WALKINFO *out) {
     memset(out, 0, sizeof(*out));
-    out->tt = (fc != 7) && p30_tt_match(fc, la, write);
+    out->tt = (fc != 7) && p30_tt_match(c30, fc, la, write);
     out->enabled = (cpu->TC.l & 0x80000000) != 0;
     out->srp = ((cpu->TC.l & 0x02000000) && (fc & 4)) != 0;
     if (fc == 7 || out->tt || !out->enabled) {
         out->pa = la;
         return;
     }
-    SDWORD cycles = System.dcycles;
-    BUS_STATE bus = System.bus;
+    SDWORD cycles = cpu->dcycles;
+    BUS_STATE bus = cpu->bus;
     P30Walk w;
-    p30_walk(fc, la, write, P30_MODE_PEEK, 7, &w);
-    System.dcycles = cycles;
-    System.bus = bus;
+    p30_walk(c30, fc, la, write, P30_MODE_PEEK, 7, &w);
+    cpu->dcycles = cycles;
+    cpu->bus = bus;
     out->pa = w.pa;
     out->fault = w.fault;
     out->berr = w.berr; out->lim = w.lim; out->inv = w.inv; out->sviol = w.sviol;
@@ -645,12 +653,12 @@ void Mmu30_DebugWalk(BYTE fc, DWORD la, bool write, MMU30_WALKINFO *out) {
 }
 
 // Debugger: copy of ATC entry i (false if i is out of range)
-bool Mmu30_DebugAtc(int i, MMU30_ATCINFO *out) {
+bool Mmu30_DebugAtc(CPU30 *c30, int i, MMU30_ATCINFO *out) {
     if (i < 0 || i >= P30_ATC_SIZE) return false;
-    const P30AtcEntry *e = &p30_atc[i];
+    const P30AtcEntry *e = &Mmu->atc[i];
     out->v = e->v; out->fc = e->fc; out->lpage = e->lpage; out->ppage = e->ppage;
     out->b = e->b; out->wp = e->wp; out->m = e->m; out->ci = e->ci;
-    out->age = p30_atc_clock - e->stamp;
+    out->age = Mmu->atcClock - e->stamp;
     return true;
 }
 
@@ -659,16 +667,16 @@ bool Mmu30_DebugAtc(int i, MMU30_ATCINFO *out) {
 // level 0: ATC (and TTx) lookup; level 1-7: table walk.
 // PTEST never modifies the ATC.
 //
-DWORD Mmu30_Test(BYTE fc, BYTE level, DWORD la, bool write) {
+DWORD Mmu30_Test(CPU30 *c30, BYTE fc, BYTE level, DWORD la, bool write) {
     P30SR sr;
     sr.w = 0;
     DWORD lastAddr = 0;
 
     if (level == 0) {
-        if (p30_tt_match(fc, la, write)) {
+        if (p30_tt_match(c30, fc, la, write)) {
             sr.t = 1;
         } else {
-            P30AtcEntry *e = p30_atc_find(fc, la & ~p30_pmask());
+            P30AtcEntry *e = p30_atc_find(c30, fc, la & ~p30_pmask(c30));
             if (e == NULL) {
                 sr.i = 1;                           // no resident entry
             } else {
@@ -680,7 +688,7 @@ DWORD Mmu30_Test(BYTE fc, BYTE level, DWORD la, bool write) {
         }
     } else {
         P30Walk w;
-        p30_walk(fc, la, write, P30_MODE_TEST, level, &w);
+        p30_walk(c30, fc, la, write, P30_MODE_TEST, level, &w);
         sr.b  = w.berr;
         sr.l  = w.lim;
         sr.s  = w.sbit && !(fc & 4);
@@ -690,10 +698,10 @@ DWORD Mmu30_Test(BYTE fc, BYTE level, DWORD la, bool write) {
         sr.n  = w.n;
         lastAddr = w.lastDesc;
 #ifdef MMU30_TRACE_PTEST
-        p30_trace_walk("PTEST", fc, la, write, &w);
+        p30_trace_walk(c30, "PTEST", fc, la, write, &w);
 #endif
     }
-    System.bus = BUS_OK;                            // PTEST never causes a fault
+    cpu->bus = BUS_OK;                            // PTEST never causes a fault
     cpu->MMUSR.w = sr.w;
 #ifdef MMU30_TRACE_PTEST
     fprintf(P30_OUT, "MMU30 PTEST%c fc=%d la=%08X level=%d -> MMUSR=%04X A=%08X\n",
@@ -706,26 +714,26 @@ DWORD Mmu30_Test(BYTE fc, BYTE level, DWORD la, bool write) {
 // PLOAD: walk with U/M update and loading of the ATC entry
 // (an existing entry for the same page is replaced)
 //
-void Mmu30_Load(BYTE fc, DWORD la, bool write) {
+void Mmu30_Load(CPU30 *c30, BYTE fc, DWORD la, bool write) {
     if (fc == 7) return;
-    Mem30_CacheFlush();
-    if (p30_tt_match(fc, la, write)) return;        // no ATC entry for a transparent block
-    const DWORD pmask = p30_pmask();
+    Mem30_CacheFlush(c30);
+    if (p30_tt_match(c30, fc, la, write)) return;        // no ATC entry for a transparent block
+    const DWORD pmask = p30_pmask(c30);
     const DWORD lpage = la & ~pmask;
     P30Walk w;
-    p30_walk(fc, la, write, P30_MODE_LOAD, 7, &w);
-    p30_atc_load(p30_atc_find(fc, lpage), fc, lpage, pmask, &w);
+    p30_walk(c30, fc, la, write, P30_MODE_LOAD, 7, &w);
+    p30_atc_load(c30, p30_atc_find(c30, fc, lpage), fc, lpage, pmask, &w);
 #ifdef MMU30_TRACE_PTEST
-    p30_trace_walk(write ? "PLOADW" : "PLOADR", fc, la, write, &w);
+    p30_trace_walk(c30, write ? "PLOADW" : "PLOADR", fc, la, write, &w);
 #endif
-    System.bus = BUS_OK;                            // PLOAD does not cause a bus error
+    cpu->bus = BUS_OK;                            // PLOAD does not cause a bus error
 }
 
 //
 // decoding of the FC field of PTEST / PLOAD / PFLUSH instructions (bits 4-0)
 //   10XXX : #XXX   01RRR : Dn   00000 : SFC   00001 : DFC
 //
-BYTE Mmu30_DecodeFc(WORD pop) {
+BYTE Mmu30_DecodeFc(CPU30 *c30, WORD pop) {
     if (pop & 0x0010) return pop & 0x0007;
     if (pop & 0x0008) return cpu->R[pop & 7].b[0] & 7;
     if ((pop & 0x1F) == 0) return cpu->SFC & 7;
@@ -735,7 +743,7 @@ BYTE Mmu30_DecodeFc(WORD pop) {
 }
 
 #ifdef MMU30_TRACE_REG
-static void p30_trace_reg(BYTE reg) {
+static void p30_trace_reg(CPU30 *c30, BYTE reg) {
     FILE *f = P30_OUT;
     switch (reg) {
         case 0: {
@@ -764,7 +772,7 @@ static void p30_trace_reg(BYTE reg) {
 }
 #endif
 
-void Mmu30_ReadReg(const EA *ea, EAV *v) {
+void Mmu30_ReadReg(CPU30 *c30, const EA *ea, EAV *v) {
     switch (ea->reg) {
         case 0:     // TC  .L
             v->data.l = cpu->TC.l;
@@ -792,8 +800,8 @@ void Mmu30_ReadReg(const EA *ea, EAV *v) {
 }
 
 // TO DO take care of FD flag in op
-void Mmu30_WriteReg(const EA *ea) {
-    if (ea->reg != 4) Mem30_CacheFlush();       // TC, SRP, CRP, TT0, TT1: even with FD = 1
+void Mmu30_WriteReg(CPU30 *c30, const EA *ea) {
+    if (ea->reg != 4) Mem30_CacheFlush(c30);       // TC, SRP, CRP, TT0, TT1: even with FD = 1
     switch (ea->reg) {
         case 0:     // TC  .L
             cpu->TC.l = cpu->result.l;
@@ -810,7 +818,7 @@ void Mmu30_WriteReg(const EA *ea) {
                     cpu->TC.e = 0;
                     cpu->vector = 56;      // configuration error
                 } else {
-                    updateP30();
+                    updateP30(c30);
                 }
             }
             if (cpu->TC.e == 0) {
@@ -877,8 +885,8 @@ void Mmu30_WriteReg(const EA *ea) {
             break;
     }
 #if defined(MMU30_TRACE_REG)
-    p30_trace_reg(ea->reg);
+    p30_trace_reg(c30, ea->reg);
 #endif
-    System.dcycles += 2;
+    cpu->dcycles += 2;
 }
 

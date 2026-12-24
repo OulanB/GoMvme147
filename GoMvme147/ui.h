@@ -35,6 +35,8 @@ typedef struct {
     // processor
     int  freq;
     int  turbo;                 // desired turbo (forced to false while the UI is shown)
+    int  ncpu;                  // s96: NCPU
+    int  smpThreads;            // s98: SMP_THREADS
     int  fpu882;                // 0 : 68881, 1 : 68882
     char frequencyText[40];
     char fpuText[40];
@@ -63,6 +65,8 @@ typedef struct {
 
     // keyboard (s83: PASTE_RATE)
     int  pasteRate;             // characters/s, 0 = unlimited
+    int  keymap;                // s85: KEYMAP (fb.h), guest layout
+    int  keySymbolic;           // s85: KEY_INPUT symbolic (checkbox)
 
     // network (NET_SLIRP_HOSTNAME, NET_HOSTFWD_TCP / _UDP: applied at the next start)
     char netHost[33];

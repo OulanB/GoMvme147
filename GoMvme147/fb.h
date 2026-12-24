@@ -25,6 +25,18 @@
 #define FB_IO_END       0xFFFEA000u             // end of the decoded I/O window (excluded)
 
 extern volatile int Fb_Dirty;                   // VRAM or palette written since the last Fb_Draw
+extern volatile int Fb_FullDirty;               // s86 (B5): palette, ENABLE or reset: whole screen
+extern BYTE *Fb_DirtyMap;                       // s86 (B5): one byte per 1 KB of VRAM written
+
+#define FB_GRAN_SHIFT 10                         // dirty map granule: 1 KB of VRAM
+
+// s86 (B5): VRAM write of s bytes at offset off from fbBase (emulation thread): marks the
+// granules touched; Fb_Draw converts only the rows of the marked granules
+static inline void Fb_MarkDirty(DWORD off, BYTE s) {
+    Fb_DirtyMap[off >> FB_GRAN_SHIFT] = 1;
+    Fb_DirtyMap[(off + s - 1) >> FB_GRAN_SHIFT] = 1;
+    Fb_Dirty = 1;
+}
 
 void Fb_Layout(void);                           // fbBase / fbEnd from fbWidth / fbHeight / fbDepth (initSystem)
 void Fb_Reset(void);                            // palette, ENABLE, event FIFO (System_Reset)
@@ -39,5 +51,9 @@ bool Fb_Event(void *ev);                        // SDL event of the framebuffer 
 void Fb_Draw(void);                             // main loop (main thread): about 30 Hz, converted when dirty
 bool Fb_PasteStatus(int *done, int *total);     // s83: paste in progress, done / total in bytes (main thread)
 void Fb_PasteCancel(void);                      // s83: stops the paste in progress (main thread)
+#define FB_KEYMAP_COUNT 5                        // s85 (A9): host, us, us-mac, fr, fr-mac
+const char *Fb_KeymapName(int k);                // KEYMAP value -> name ("host" if out of range)
+int  Fb_KeymapParse(const char *name);           // name -> KEYMAP value, -1 if unknown
+bool Fb_Symbolic(void);                          // KEY_INPUT symbolic with a guest keymap
 
 #endif /* FB_H */

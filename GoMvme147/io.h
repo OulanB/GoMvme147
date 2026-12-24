@@ -86,6 +86,13 @@ typedef struct {
                                  // from FFFE3802 to FFFE3803 and repeat up to FFFE3FFF     // channel A
     BYTE        Serials_vector;
     uint64_t    Serials_next;       // System.cycles of the next serial event (Serials_Do); 0 = at once
+    // s88 (B1): single device deadline. The emulation loop only tests System.cycles >=
+    // next_event after each instruction; the devices are brought up to date lazily
+    // (Io_Sync) before any register access and served by Io_Service at the deadline.
+    // Rule: next_event must never be later than the earliest device event (setting it
+    // lower, e.g. 0, is always safe: Io_Service is a no-op for a device that is not due).
+    uint64_t    next_event;         // System.cycles of the next device event
+    uint64_t    synced;             // System.cycles up to which PCC and LANCE time is counted
     SCSI        Scsi;               // from FFFE4000 to FFFE401F and repeat up to FFFE4FFF
         
     BYTE        ScsiLun[8];       // device on bus lun
@@ -99,18 +106,16 @@ typedef struct {
     BYTE int_vector[27];
     BYTE int_il[27];
 
-    BYTE vector;                // vector of the pending interrupt (IACK cycle)
-
-    // interrupt level cache: Io_Interrupt() only rescans the sources
-    // if something changed (Io_Irq_Changed)
-    bool irq_dirty;
-    BYTE irq_il;                // pending level (0 = none)
+    // pending level and vector: in the CPU (CPU_IRQ, cpu30.h), set by Io_Interrupt()
     INT_SOURCE irq_src;         // selected source
 
     int tcycles;
 } IO;
 
-BYTE Io_Interrupt(void);
+BYTE Io_Interrupt(void);        // level on the interrupt input of the CPU (CPU0->Cpu.irq updated)
+// s89: something changed in the sources, masks, levels or vectors: the CPU looks at its
+// interrupt input before the next instruction
+#define Io_IrqChanged()     ((void)(CPU0->Cpu.irq.changed = true))
 void Io_Int(INT_SOURCE inte, bool level);
 void Io_Reset(void);            // board RESET: PCC, VMEchip, SCC put back into their power-up state
 
@@ -123,6 +128,11 @@ void Io_Clock_Sync(void);
 
 void Io_Write(BYTE *dataPtr, WORD addr, BYTE s);
 void Io_Read(BYTE *dataPtr, WORD addr, BYTE s);
+
+// s88 (B1): device time (see next_event)
+void Io_Sync(void);             // count the PCC / LANCE time up to System.cycles (no event can be due)
+void Io_Reschedule(void);       // recompute next_event from the device states (after Io_Sync)
+void Io_Service(void);          // System.cycles >= next_event: serve the devices that are due
 
 void Io_Write_Short(BYTE *dataPtr, WORD addr, BYTE s);
 void Io_Read_Short(BYTE *dataPtr, WORD addr, BYTE s);

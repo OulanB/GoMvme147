@@ -7,9 +7,9 @@ GoMvme147 emulates a Motorola MVME147 VME board (68030, 68881/68882, PCC, two Z8
 Requirements: a C compiler (clang or gcc), **SDL3 3.4 or later**, **libslirp** (4.7 or later) and zlib.
 
 - **macOS, Xcode**: open `GoMvme147.xcodeproj` and build (SDL3 comes as `SDL3.xcframework` in the repository; libslirp from `/usr/local`, e.g. built from source).
-- **Command line (macOS, Linux, NetBSD)**: `cd GoMvme147/Build && make`. The Makefile expects SDL3 and libslirp under `/usr/local` (`/usr/pkg` on NetBSD: switch the commented CFLAGS / LDFLAGS block). The result is `GoMvme147/Build/GoMvme147`.
+- **Command line (macOS, Linux, NetBSD)**: `cd GoMvme147/Build && make`. The Makefile expects SDL3 and libslirp under `/usr/local`; variants: `make -f Makefile-Linux`, `-Mac-gcc`, `-Mac-clang`, `-NetBSD` (`/usr/pkg`). `make optim` gives a faster binary, `optimized` (-flto). The result is `GoMvme147/Build/GoMvme147`.
 - Linux: Debian 12 and Ubuntu 24.04 work; take libslirp from the distribution (`libslirp-dev`) and build SDL3 3.4 from source if the distribution has an older one (`SDL_SetDefaultTextureScaleMode` is a 3.4 function).
-- Recommended for gcc: `-fwrapv -fno-strict-aliasing` in CFLAGS (as QEMU does; see netbsd-11.1-zsc-race.md, "Guest GCC miscompiling").
+- The Makefiles compile with `-fwrapv -fno-strict-aliasing` (as QEMU does; needed with gcc, see netbsd-11.1-zsc-race.md, "Guest GCC miscompiling").
 
 ## 2. ROM
 
@@ -17,7 +17,7 @@ The emulator does not include Motorola's firmware. You need a **147Bug** image (
 
 ## 3. Configuration file
 
-Copy one of the [example files](configs/) to `~/MVME/` and adjust the paths: [netbsd.config](configs/netbsd.config), [linux.config](configs/linux.config), [os9.config](configs/os9.config), [sysv68.config](configs/sysv68.config). Every keyword is described in [configuration-guide.md](configuration-guide.md) section 1.
+Copy one of the [example files](configs/) to `~/MVME/` and adjust the paths: [netbsd.config](configs/netbsd.config), [netbsdSMP.config](configs/netbsdSMP.config) (several CPUs), [linux.config](configs/linux.config), [os9.config](configs/os9.config), [sysv68.config](configs/sysv68.config). Every keyword is described in [configuration-guide.md](configuration-guide.md) section 1.
 
 The emulator loads the file named by the environment variable `MVME_CONFIG`, otherwise `CONFIG_FILE_DEFAULT` of `GoMvme147/build_options.h` (change it to your own path, or start it with the variable):
 
@@ -69,7 +69,8 @@ Disk images are plain files. Any size multiple of 512 bytes is accepted; a few s
 
 - Network: the LANCE is connected to a private slirp network (guest 10.0.2.15, host 10.0.2.2, DNS 10.0.2.3). Host ports are forwarded with `NET_HOSTFWD_TCP`, e.g. `ssh -p 2222 root@localhost`. Remote X11 display on the host: configuration-guide.md section 5.
 - Framebuffer, keyboard and mouse: [framebuffer.md](framebuffer.md) (NetBSD) and [linux-on-mvme147.md](linux-on-mvme147.md) (Linux).
-- Debugger: [debugger.md](debugger.md).
+- Debugger, snapshots of the machine: [debugger.md](debugger.md).
+- Several CPUs, with a NetBSD kernel made for it: [smp.md](smp.md).
 - Regression run for developers: `tools/regress.sh` (configuration-guide.md section 2.1).
 
 ## 7. When something goes wrong

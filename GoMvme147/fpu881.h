@@ -122,26 +122,32 @@ typedef struct {
     // exceptions are reported as on the real chip : pre-instruction, at the start of the next FPU instruction
     BYTE            pending;        // vector of an enabled exception waiting for the next FPU instruction, 0 : none
     BYTE            taken;          // vector of the exception taken, not yet saved by FSAVE (handler)
+    // s91: working variables of the current instruction (one FPU per CPU), not a state of the chip
+    int             xf;             // exceptions of the operation, XF_xxx (fpu881.c)
+    int             readXf;         // exceptions of the <ea> conversion (INEX1 for a packed decimal source)
+    int             abort;          // the instruction is aborted: pre-instruction exception taken
+    FPX             src;            // source operand read from <ea> by Fpu_read_ea()
+    FPX             dst;            // value to write to <ea> by Fpu_write_ea() (FMOVE FPn,<ea>)
 } MC68881;
 
-void _QOP_fpu0(const OP *ope);           // general FPU instructions (F200-F23F)
-void Fpu_fscc(const OP *ope);
-void Fpu_fdbcc(const OP *ope);
-void Fpu_trapccw(const OP *ope);
-void Fpu_trapccl(const OP *ope);
-void Fpu_trapcc(const OP *ope);
-void Fpu_bcc16(const OP *ope);
-void Fpu_bcc32(const OP *ope);
-void Fpu_save(const OP *ope);
-void Fpu_restore(const OP *ope);
+void _QOP_fpu0(CPU30 *c30, const OP *ope);           // general FPU instructions (F200-F23F)
+void Fpu_fscc(CPU30 *c30, const OP *ope);
+void Fpu_fdbcc(CPU30 *c30, const OP *ope);
+void Fpu_trapccw(CPU30 *c30, const OP *ope);
+void Fpu_trapccl(CPU30 *c30, const OP *ope);
+void Fpu_trapcc(CPU30 *c30, const OP *ope);
+void Fpu_bcc16(CPU30 *c30, const OP *ope);
+void Fpu_bcc32(CPU30 *c30, const OP *ope);
+void Fpu_save(CPU30 *c30, const OP *ope);
+void Fpu_restore(CPU30 *c30, const OP *ope);
 
-void Fpu_read_ea(const EA *ea, EAV *v, FPU_FORMAT format);
-void Fpu_write_ea(const EA *ea, EAV *v, FPU_FORMAT format);
+void Fpu_read_ea(CPU30 *c30, const EA *ea, EAV *v, FPU_FORMAT format);
+void Fpu_write_ea(CPU30 *c30, const EA *ea, EAV *v, FPU_FORMAT format);
 
-WORD Fpu_SaveFormatWord(void);
+WORD Fpu_SaveFormatWord(CPU30 *c30);
 
 void Fpu_DecodeOp0(WORD op, OPF0 *opf);
 
-void Fpu_Reset(void);
+void Fpu_Reset(CPU30 *c30);
 
 #endif /* FPU881_H */

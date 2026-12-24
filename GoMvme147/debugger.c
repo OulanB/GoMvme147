@@ -48,11 +48,12 @@
 //
 //  Thread safety: registers are shown live (racy reads, display only). Memory and
 //  disassembly are only read while the emulation thread is parked (Dbg_Park), because
-//  the translation and the disassembler use the CPU state (fc, System.bus). Only plain
+//  the translation and the disassembler use the CPU state (fc, Dbg_Cpu->Cpu.bus). Only plain
 //  memory (RAM, ROM) is read: never I/O registers (side effects).
 //
 
 #include "system.h"
+#include "snapshot.h"
 #include "debugger.h"
 #include "mmu30.h"
 #include "linux.h"
@@ -72,11 +73,17 @@ static struct {
     SDL_AtomicInt state;                    // DBG_*
     SDL_AtomicInt parked;                   // emulation thread sleeping in the halt state
     int     steps;                          // DBG_STEPPING: instructions left
-    bool    skip_once;                      // no breakpoint stop at the resume PC
+    DWORD   skip;                           // bit per CPU: no breakpoint stop at the resume PC
     DWORD   bp[DBG_MAX_BP];
     int     nbp;                            // written with release, read with acquire
     bool    tmp_on;                         // temporary breakpoint (proceed)
     DWORD   tmp_bp;
+    int     tmp_cpu;
+    // s96: several CPUs
+    int     cur_cpu;                        // CPU of the instruction being executed
+    int     step_cpu;                       // DBG_STEPPING: CPU traced (the others run meanwhile)
+    int     only;                           // CPU to which br, bv and wa apply, -1: all
+    int     stop_cpu;                       // CPU of the last stop, -1: asked by the user
     char    reason[96];                     // why it stopped (written before DBG_STOPPED)
     SDL_AtomicInt stop_seq;                 // stop count (incremented after DBG_STOPPED, emulation thread only)
     // D3: stop on exception vectors
@@ -95,9 +102,12 @@ static struct {
     BYTE    stop_fc;                        // its code space (2 user, 6 supervisor)
     // D3: instruction history (debug loop only)
     bool    hist_on;                        // keep the debug loop to record
-    struct { DWORD pc; WORD sr; } hist[256];
+    struct { DWORD pc; WORD sr; BYTE cpu; } hist[256];
     uint64_t hist_n;
-} dc;
+} dc = { .only = -1, .stop_cpu = -1 };
+
+CPU30 *Dbg_Cpu = &System.cpu0;                // s96: CPU shown
+static void show_cpu(int i) { Dbg_Cpu = Smp_Cpu(i); }
 
 volatile bool dbg_watch_on = false;
 
@@ -128,11 +138,17 @@ static const char *vec_name(int v) {
     return "exception";
 }
 
-static void dbg_stopped(const char *fmt, ...) {          // emulation thread
+// cpu: the CPU that stopped, shown by the window; -1: stop asked by the user, same CPU shown
+static void dbg_stopped(int cpu, const char *fmt, ...) {          // emulation thread
     va_list ap;
     va_start(ap, fmt);
     vsnprintf(dc.reason, sizeof(dc.reason), fmt, ap);
     va_end(ap);
+    if (cpu >= 0 && Smp.n > 1) {
+        size_t l = strlen(dc.reason);
+        snprintf(dc.reason + l, sizeof(dc.reason) - l, ", CPU %d", cpu);
+    }
+    dc.stop_cpu = cpu;
     dc.tmp_on = false;
     dc.stop_watch = false;
     SDL_SetAtomicInt(&dc.state, DBG_STOPPED);
@@ -142,7 +158,7 @@ static void dbg_stopped(const char *fmt, ...) {          // emulation thread
 int Dbg_SliceMode(void) {
     int s = SDL_GetAtomicInt(&dc.state);
     if (s == DBG_STOPPING) {
-        dbg_stopped("stopped");
+        dbg_stopped(-1, "stopped");
         s = DBG_STOPPED;
     }
     if (s == DBG_STOPPED)
@@ -157,34 +173,41 @@ void Dbg_Park(bool parked) {
     SDL_SetAtomicInt(&dc.parked, parked ? 1 : 0);
 }
 
+// s96: both hooks are called for the CPU whose turn it is (Smp_Current)
 bool Dbg_BeforeOp(void) {
+    const MC680x0 *c = &Smp_Current->Cpu;
+    const int me = Smp_Index(Smp_Current);
+    dc.cur_cpu = me;
     if (SDL_GetAtomicInt(&dc.state) == DBG_STOPPING) {
-        dbg_stopped("stopped");
+        dbg_stopped(-1, "stopped");
         return true;
     }
-    dc.exc_seen = System.Cpu.excCount;
-    if (System.Cpu.state == STOP)           // waiting for an interrupt: PC already past the STOP
+    dc.exc_seen = c->excCount;
+    if (c->state == STOP)                   // waiting for an interrupt: PC already past the STOP
         return false;
-    dc.cur_pc = System.Cpu.PC;
-    dc.cur_sr = System.Cpu.SR.sr;
+    dc.cur_pc = c->PC;
+    dc.cur_sr = c->SR.sr;
     {
         int i = (int)(dc.hist_n++ & 255);
-        dc.hist[i].pc = System.Cpu.PC;
-        dc.hist[i].sr = System.Cpu.SR.sr;
+        dc.hist[i].pc = c->PC;
+        dc.hist[i].sr = c->SR.sr;
+        dc.hist[i].cpu = (BYTE)me;
     }
-    if (dc.skip_once) {                     // first instruction after go / trace
-        dc.skip_once = false;
+    if (dc.skip & (1u << me)) {             // first instruction after go / trace
+        dc.skip &= ~(1u << me);
         return false;
     }
-    DWORD pc = System.Cpu.PC;
-    if (dc.tmp_on && (pc == dc.tmp_bp)) {
-        dbg_stopped("proceed");
+    DWORD pc = c->PC;
+    if (dc.tmp_on && (pc == dc.tmp_bp) && (me == dc.tmp_cpu)) {
+        dbg_stopped(me, "proceed");
         return true;
     }
+    if (dc.only >= 0 && me != dc.only)
+        return false;
     int n = __atomic_load_n(&dc.nbp, __ATOMIC_ACQUIRE);
     for (int i = 0; i < n; i++) {
         if (dc.bp[i] == pc) {
-            dbg_stopped("breakpoint %08X", pc);
+            dbg_stopped(me, "breakpoint %08X", pc);
             return true;
         }
     }
@@ -192,40 +215,43 @@ bool Dbg_BeforeOp(void) {
 }
 
 bool Dbg_AfterOp(bool wasStopped) {
+    const MC680x0 *c = &Smp_Current->Cpu;
+    const int me = dc.cur_cpu;
+    const bool watched = (dc.only < 0 || me == dc.only);
+    if (dc.wa_hit && !watched)
+        dc.wa_hit = false;
     if (dc.wa_hit) {
         dc.wa_hit = false;
-        DWORD insn = dc.cur_pc;
-        BYTE  fc = (dc.cur_sr & 0x2000) ? 6 : 2;
-        if (System.Cpu.excCount != dc.exc_seen) {   // the access (or the instruction) faulted
-            int v = System.Cpu.lastVector;
-            dbg_stopped("%s at PC %08X -> vector %d (%s)", dc.wa_text, insn, v, vec_name(v));
+        dc.stop_insn = dc.cur_pc;
+        dc.stop_fc = (dc.cur_sr & 0x2000) ? 6 : 2;
+        if (c->excCount != dc.exc_seen) {   // the access (or the instruction) faulted
+            int v = c->lastVector;
+            dbg_stopped(me, "%s at PC %08X -> vector %d (%s)", dc.wa_text, dc.cur_pc, v, vec_name(v));
         } else {
-            dbg_stopped("%s at PC %08X", dc.wa_text, insn);
+            dbg_stopped(me, "%s at PC %08X", dc.wa_text, dc.cur_pc);
         }
-        dc.stop_insn = insn;                // after dbg_stopped (which clears stop_watch)
-        dc.stop_fc = fc;
-        dc.stop_watch = true;
+        dc.stop_watch = true;               // after dbg_stopped (which clears it)
         return true;
     }
-    if (System.Cpu.excCount != dc.exc_seen) {
-        int v = System.Cpu.lastVector;
+    if (c->excCount != dc.exc_seen && watched) {
+        int v = c->lastVector;
         if (dc.bv[v]) {
-            dbg_stopped("vector %d (%s), instruction at %08X", v, vec_name(v), dc.cur_pc);
+            dbg_stopped(me, "vector %d (%s), instruction at %08X", v, vec_name(v), dc.cur_pc);
             return true;
         }
     }
-    if (System.Cpu.state == HALT) {
-        dbg_stopped("processor halted");
+    if (c->state == HALT) {
+        dbg_stopped(me, "processor halted");
         return true;
     }
     int s = SDL_GetAtomicInt(&dc.state);
     if (s == DBG_STOPPING) {
-        dbg_stopped("stopped");
+        dbg_stopped(-1, "stopped");
         return true;
     }
-    if ((s == DBG_STEPPING) && !wasStopped) {   // passes in STOP do not count
+    if ((s == DBG_STEPPING) && !wasStopped && me == dc.step_cpu) {  // passes in STOP do not count
         if (--dc.steps <= 0) {
-            dbg_stopped("trace");
+            dbg_stopped(me, "trace");
             return true;
         }
     }
@@ -545,9 +571,9 @@ static bool is_parked(void) {
 
 // plain memory read through the MMU, without side effects (emulation thread parked)
 static bool dbg_read(DWORD la, BYTE fc, BYTE *out, int n) {
-    BUS_STATE bus = System.bus;
-    DWORD pa = Mmu30_FindTranslate(fc, la, false);
-    System.bus = bus;
+    BUS_STATE bus = Dbg_Cpu->Cpu.bus;
+    DWORD pa = Mmu30_FindTranslate(Dbg_Cpu, fc, la, false);
+    Dbg_Cpu->Cpu.bus = bus;
     if (pa == 0xFFFFFFFF)
         return false;
     if ((pa >= 0xFFFE0000) && (pa + (DWORD)n <= 0xFFFE1000)) {     // BRAM (MK48T02): stored bytes,
@@ -584,7 +610,7 @@ static const char *state_name(void) {
 }
 
 static void draw_status(void) {
-    MC680x0 *c = &System.Cpu;
+    MC680x0 *c = &Dbg_Cpu->Cpu;
     g_fill(0, C_HEAD, ' ');
     int s = SDL_GetAtomicInt(&dc.state);
     if (s == DBG_STOPPED)
@@ -693,7 +719,7 @@ static const char *fpx_cached(int reg, int d, const FPX *x) {
 }
 
 static void draw_regs(void) {
-    MC680x0 *c = &System.Cpu;
+    MC680x0 *c = &Dbg_Cpu->Cpu;
     WORD sr = c->SR.sr;
     g_put(2, 1, C_HEAD, "PC");
     g_put(2, 4, C_PC, "%08X", c->PC);
@@ -714,6 +740,17 @@ static void draw_regs(void) {
             g_put(1, 1, C_DIM, "%s", (sr & 0x2000) ? "PC: no kernel symbol" : "PC in user space");
     }
 
+    if (Smp.n > 1) {                        // s96: r running, s STOP, h HALT, - not started; [shown]
+        int col = COLS - 5 * Smp.n - 5;
+        g_put(1, col, C_HEAD, "CPU");
+        for (int i = 0; i < Smp.n; i++) {
+            const int st = Smp_Cpu(i)->Cpu.state;
+            bool on = Smp.c[i].run, me = (Smp_Cpu(i) == Dbg_Cpu);
+            g_put(1, col + 4 + 5 * i, me ? C_PC : on ? (st == HALT ? C_RED : st == STOP ? C_DIM : C_NORM) : C_DIM, me ? "[%d%c]" : " %d%c ",
+                  i, !on ? '-' : st == HALT ? 'h' : st == STOP ? 's' : 'r');
+        }
+    }
+
     for (int i = 0; i < 8; i++) {
         g_put(3, 1 + i * 12, C_HEAD, "D%d", i);
         g_put(3, 4 + i * 12, C_NORM, "%08X", c->R[i].l);
@@ -721,10 +758,10 @@ static void draw_regs(void) {
         g_put(4, 4 + i * 12, C_NORM, "%08X", c->R[8 + i].l);
     }
     g_put(5, 1, C_NORM, "VBR %08X  SFC %d  DFC %d  CACR %08X  CAAR %08X  IPL %d  last vector %d",
-          c->VBR, c->SFC, c->DFC, c->CACR, c->CAAR, c->I210, c->lastVector);
+          c->VBR, c->SFC, c->DFC, c->CACR, c->CAAR, c->irq.last, c->lastVector);
     g_put(6, 1, C_NORM, "TC %08X  CRP %08X_%08X  SRP %08X_%08X  TT0 %08X  TT1 %08X  MMUSR %04X",
           c->TC.l, c->CRP.dw1, c->CRP.dw0, c->SRP.dw1, c->SRP.dw0, c->TT0.l, c->TT1.l, c->MMUSR.w);
-    MC68881 *f = &System.Fpu;
+    MC68881 *f = &Dbg_Cpu->Fpu;
     g_put(7, 1, C_NORM, "FPCR %08X  FPSR %08X  FPIAR %08X", f->FPCR.l, f->FPSR.l, f->FPIAR.l);
     for (int i = 0; i < 8; i++) {
         int row = 8 + i / 4, col = 1 + (i % 4) * 25;
@@ -754,19 +791,24 @@ static void draw_history(bool parked) {
     }
     uint64_t n = dc.hist_n < DIS_LINES ? dc.hist_n : DIS_LINES;
     static char buf[512];
+    CPU30 *const shown_cpu = Dbg_Cpu;
     for (uint64_t k = 0; k < n; k++) {
         uint64_t idx = dc.hist_n - n + k;
         DWORD pc = dc.hist[idx & 255].pc;
         WORD  sr = dc.hist[idx & 255].sr;
         BYTE  fc = (sr & 0x2000) ? 6 : 2;
         int row = DIS_ROW + (int)k;
+        char who[8] = " ";                          // s96: CPU of each line, code read through its MMU
+        if (Smp.n > 1) snprintf(who, sizeof(who), " %-2d ", dc.hist[idx & 255].cpu);
+        Dbg_Cpu = Smp_Cpu(dc.hist[idx & 255].cpu);
         if (dbg_code_readable(pc, fc)) {
             Cpu30_Disassemble(pc, fc, buf, true);
-            g_put(row, 0, (k == n - 1) ? C_HIGH : C_NORM, " %c%08X %04X %s", (sr & 0x2000) ? 'S' : 'U', pc, sr, buf);
+            g_put(row, 0, (k == n - 1) ? C_HIGH : C_NORM, "%s%c%08X %04X %s", who, (sr & 0x2000) ? 'S' : 'U', pc, sr, buf);
         } else {
-            g_put(row, 0, C_DIM, " %c%08X %04X <not readable>", (sr & 0x2000) ? 'S' : 'U', pc, sr);
+            g_put(row, 0, C_DIM, "%s%c%08X %04X <not readable>", who, (sr & 0x2000) ? 'S' : 'U', pc, sr);
         }
     }
+    Dbg_Cpu = shown_cpu;
 }
 
 // Text dump of the instruction history (oldest first), with the disassembly
@@ -782,12 +824,15 @@ static void hist_save(const char *name) {
     fprintf(f, "# cycles %llu  (S/U = supervisor/user, then PC, SR, disassembly, symbol)\n",
             (unsigned long long)System.cycles);
     static char buf[512];
+    CPU30 *const shown_cpu = Dbg_Cpu;
     for (uint64_t k = 0; k < n; k++) {
         uint64_t idx = dc.hist_n - n + k;
         DWORD pc = dc.hist[idx & 255].pc;
         WORD  sr = dc.hist[idx & 255].sr;
         BYTE  fc = (sr & 0x2000) ? 6 : 2;
         DWORD off = 0;
+        Dbg_Cpu = Smp_Cpu(dc.hist[idx & 255].cpu);
+        if (Smp.n > 1) fprintf(f, "%-2d ", dc.hist[idx & 255].cpu);
         const char *sym = sym_on ? sym_lookup(pc, fc, &off) : NULL;
         if (dbg_code_readable(pc, fc)) Cpu30_Disassemble(pc, fc, buf, true);
         else snprintf(buf, sizeof(buf), "<not readable>");
@@ -795,6 +840,7 @@ static void hist_save(const char *name) {
         if (sym) fprintf(f, "  %s+0x%X", sym, off);
         fputc('\n', f);
     }
+    Dbg_Cpu = shown_cpu;
     fclose(f);
     set_msg(C_DIM, "history: %llu lines written to %s", (unsigned long long)n, path);
 }
@@ -812,7 +858,7 @@ static void draw_disasm(bool parked) {
 }
 
 static void draw_disasm_at(bool parked, int row0, int nlines) {
-    MC680x0 *c = &System.Cpu;
+    MC680x0 *c = &Dbg_Cpu->Cpu;
     BYTE fc = (c->SR.sr & 0x2000) ? 6 : 2;
     DWORD a = dis_follow ? c->PC : dis_addr;
     g_fill(row0 - 1, C_DIM, '-');
@@ -864,7 +910,7 @@ static void draw_disasm_at(bool parked, int row0, int nlines) {
 }
 
 static void draw_memory(bool parked) {
-    MC680x0 *c = &System.Cpu;
+    MC680x0 *c = &Dbg_Cpu->Cpu;
     BYTE fc = (mem_fc >= 0) ? (BYTE)mem_fc : ((c->SR.sr & 0x2000) ? 5 : 1);
     DWORD a = (mem_follow ? c->R[15].l : mem_addr) & ~15u;
     g_fill(MEM_ROW - 1, C_DIM, '-');
@@ -898,7 +944,7 @@ static void draw_memory(bool parked) {
 //  function inside a save / restore of the chip state (some reads refresh status bits);
 //  SCC: Serial_Peek (no acknowledge, no FIFO read); WD33C93, LANCE, MK48T02: stored state.
 // ----------------------------------------------------------------------------
-enum { IO_NONE, IO_PCC, IO_VME, IO_SCC0, IO_SCC1, IO_SCSI, IO_LANCE, IO_RTC, IO_BRAM, IO_MMU, IO_FPU };
+enum { IO_NONE, IO_PCC, IO_VME, IO_SCC0, IO_SCC1, IO_SCSI, IO_LANCE, IO_RTC, IO_BRAM, IO_MMU, IO_FPU, IO_SMP };
 static int io_view = IO_NONE;
 #define IO_CODE     5                       // lines of code kept above the registers
 #define IO_R0       (DIS_ROW + IO_CODE + 1) // first row of the registers
@@ -1212,7 +1258,7 @@ static const char *dt_name(int dt) {
 }
 
 static void mmu_regs(int r) {
-    MC680x0 *c = &System.Cpu;
+    MC680x0 *c = &Dbg_Cpu->Cpu;
     DWORD tc = c->TC.l;
     int ps = (tc >> 20) & 15, is = (tc >> 16) & 15;
     int ti[4] = { (int)((tc >> 12) & 15), (int)((tc >> 8) & 15), (int)((tc >> 4) & 15), (int)(tc & 15) };
@@ -1270,12 +1316,12 @@ static void mmu_desc(char *b, size_t len, BYTE size, DWORD d0, DWORD d1, bool in
 }
 
 static void mmu_walk(int r) {
-    MC680x0 *c = &System.Cpu;
+    MC680x0 *c = &Dbg_Cpu->Cpu;
     DWORD la = mmu_la;
     BYTE fc = mmu_fc;
     if (mmu_follow) { la = c->PC; fc = (c->SR.sr & 0x2000) ? 6 : 2; }
     MMU30_WALKINFO w;
-    Mmu30_DebugWalk(fc, la, mmu_write, &w);
+    Mmu30_DebugWalk(Dbg_Cpu, fc, la, mmu_write, &w);
     g_put(r, 1, C_HEAD, "walk of %08X fc %d %s%s", la, fc, mmu_write ? "write" : "read", mmu_follow ? " (PC)" : "");
     if (w.enabled && !w.tt)
         g_put(r, 40, C_DIM, "root pointer %s, descriptors as read in memory", w.srp ? "SRP" : "CRP");
@@ -1310,7 +1356,7 @@ static void mmu_walk(int r) {
         DWORD pmask = (ps >= 8) ? ((1u << ps) - 1) : 0xFF;
         MMU30_ATCINFO e;
         int found = -1;
-        for (int i = 0; Mmu30_DebugAtc(i, &e); i++)
+        for (int i = 0; Mmu30_DebugAtc(Dbg_Cpu, i, &e); i++)
             if (e.v && e.fc == fc && e.lpage == (la & ~pmask)) { found = i; break; }
         if (found < 0) g_put(r, 3, C_DIM, "ATC: no entry for this page (next access: table walk)");
         else {
@@ -1326,10 +1372,10 @@ static void mmu_atc_list(int r) {
     g_put(r++, 1, C_HEAD, "ATC (22 entries, fully associative)   age = LRU ticks since last use");
     MMU30_ATCINFO e;
     int n = 0;
-    while (Mmu30_DebugAtc(n, &e)) n++;
+    while (Mmu30_DebugAtc(Dbg_Cpu, n, &e)) n++;
     int rows = (n + 1) / 2;
     for (int i = 0; i < n; i++) {
-        Mmu30_DebugAtc(i, &e);
+        Mmu30_DebugAtc(Dbg_Cpu, i, &e);
         int row = r + (i % rows), col = (i < rows) ? 1 : 51;
         g_put(row, col, C_DIM, "%2d", i);
         if (!e.v) { g_put(row, col + 3, C_DIM, "--"); continue; }
@@ -1359,7 +1405,7 @@ static int exc_names(char *b, size_t len, BYTE bits) {
 }
 
 static void io_fpu(void) {
-    MC68881 *f = &System.Fpu;
+    MC68881 *f = &Dbg_Cpu->Fpu;
     int r = IO_R0;
     char b1[64], b2[64];
     g_put(r, 1, C_HEAD, "%s", System.is68882 ? "MC68882" : "MC68881");
@@ -1405,11 +1451,33 @@ static void io_fpu(void) {
     }
 }
 
+// s96: controller and state of every CPU
+static void io_smp(void) {
+    int r = IO_R0;
+    if (Smp.n < 2) { g_put(r, 2, C_DIM, "one CPU: no controller (NCPU line of the configuration)"); return; }
+    g_put(r++, 1, C_NORM, "NCPUS %d   COUNTER %llu.%06llu ms   DEVIRQ_ROUTE %08X   turn of CPU %d", Smp.n,
+          (unsigned long long)(Smp.ns / 1000000), (unsigned long long)(Smp.ns % 1000000), Smp.devirq_route, Smp.turn);
+    r++;
+    g_put(r++, 1, C_HEAD, "CPU state PC       SR   irq  IPI  cfg  timer    ns left     exp cfg  START PC / SP / ARG");
+    for (int i = 0; i < Smp.n && r < ROWS - 2; i++) {
+        const SMP_CPU *p = &Smp.c[i];
+        const MC680x0 *c = &Smp_Cpu(i)->Cpu;
+        char left[24] = "-";
+        if (p->deadline != ~(uint64_t)0)
+            snprintf(left, sizeof(left), "%llu", (unsigned long long)(p->deadline > Smp.ns ? p->deadline - Smp.ns : 0));
+        g_put(r++, 1, !p->run ? C_DIM : Smp_Cpu(i) == Dbg_Cpu ? C_PC : C_NORM,
+              "%2d  %-5s %08X %04X  %d   %04X %04X %-8s %-11s  %d  %04X  %08X %08X %08X", i,
+              !p->run ? "off" : c->state == STOP ? "STOP" : c->state == HALT ? "HALT" : "run", c->PC, c->SR.sr, c->irq.level, p->ipi,
+              p->ipi_config, (p->timer_ctrl & 1) ? ((p->timer_ctrl & 2) ? "periodic" : "one-shot") : "off", left,
+              p->expired, p->timer_config, p->start_pc, p->start_sp, p->start_arg);
+    }
+}
+
 static void draw_io(bool parked) {
     static const char *title[] = { "", "PCC (FFFE1000)", "VMEchip (FFFE2000)", "SCC zsc0 (FFFE3000)",
                                    "SCC zsc1 (FFFE3800)", "WD33C93 (FFFE4000)", "LANCE Am7990 (FFFE1800)",
                                    "MK48T02 clock (FFFE07F8)", "BBRAM, 147Bug area (FFFE0000)",
-                                   "MMU 68030 (registers, table walk, ATC)", "FPU (exact extended precision)" };
+                                   "MMU 68030 (registers, table walk, ATC)", "FPU (exact extended precision)", "SMP controller (FFFEA000)" };
     draw_disasm_at(parked, DIS_ROW, IO_CODE);    // the code stays visible (F7 in the I/O view)
     g_fill(IO_R0 - 1, C_DIM, '-');
     if (io_view == IO_MMU)
@@ -1437,12 +1505,26 @@ static void draw_io(bool parked) {
         case IO_BRAM:  io_bram(); break;
         case IO_MMU:   io_mmu(); break;
         case IO_FPU:   io_fpu(); break;
+        case IO_SMP:   io_smp(); break;
         default: break;
     }
 }
 
 // name of an I/O address (NULL outside the I/O space)
 static const char *io_name(DWORD a, char *b, size_t len) {
+    if (a - SMP_BASE < SMP_SIZE && Smp.n > 1) {             // s96: SMP controller
+        static const struct { WORD off; const char *name; } reg[] = {
+            { 0x000, "ID" }, { 0x004, "NCPUS" }, { 0x008, "VERSION" }, { 0x010, "IPI_PENDING" }, { 0x014, "IPI_CLEAR" },
+            { 0x018, "IPI_CONFIG" }, { 0x020, "TIMER_CTRL" }, { 0x024, "TIMER_INTERVAL" }, { 0x028, "TIMER_STATUS" },
+            { 0x02C, "TIMER_CONFIG" }, { 0x100, "IPI_SEND" }, { 0x110, "DEVIRQ_ROUTE" }, { 0x120, "COUNTER_LO" }, { 0x124, "COUNTER_HI" } };
+        static const char *start[4] = { "START_PC", "START_SP", "START_ARG", "CPU_CTRL" };
+        DWORD k = a - SMP_BASE;
+        if (k >= 0x200 && k < 0x300) { snprintf(b, len, "SMP %s(%u)", start[(k >> 2) & 3], (k - 0x200) >> 4); return b; }
+        for (size_t i = 0; i < sizeof(reg) / sizeof(reg[0]); i++)
+            if (reg[i].off == (k & ~3u)) { snprintf(b, len, "SMP %s", reg[i].name); return b; }
+        snprintf(b, len, "SMP +$%03X", k);
+        return b;
+    }
     if (a < 0xFFFE0000 || a > 0xFFFE4FFF)
         return NULL;
     DWORD o = a - 0xFFFE0000;
@@ -1506,7 +1588,7 @@ static long parse_disp(const char *p, const char *end) {    // "$4E", "-$4", "$F
 // effective addresses in the text of a disassembled instruction: absolute .L addresses always,
 // register-based modes only for the instruction at PC (current registers)
 static int ea_list(const char *txt, bool live, DWORD *out, int max) {
-    MC680x0 *c = &System.Cpu;
+    MC680x0 *c = &Dbg_Cpu->Cpu;
     int n = 0, sz = 2;
     const char *ops = txt;
     if (strlen(txt) > 27) ops = txt + 27;                   // mnemonic after the hex words
@@ -1627,12 +1709,14 @@ static void draw_help(void) {
         "hist [on|off]     history view; on = record (debug loop)      d: back to disassembly",
         "hist save [file]  write the history as text (default ~/MVME/dbg_history.txt)",
         "sym [file|on|off|check]  kernel symbols (no argument: dialog)  ln expr  symbol of an address",
-        "io [pcc|vme|scc0|scc1|scsi|lance|rtc|bram]  I/O registers (ghost read)  io: back",
+        "io [pcc|vme|scc0|scc1|scsi|lance|rtc|bram|smp]  I/O registers (ghost read)  io: back",
+        "cpu [n | only n | all]  CPU shown and traced (F6: next) | br, bv, wa: on CPU n only | on all",
         "mmu [atc | addr [fc] [w]]  MMU registers + table walk (PC, or addr) / ATC entries  d: back",
         "fpu               FPCR / FPSR decoded, FP0-FP7 raw and exact extended value      d: back",
+        "snap save|load N  whole machine to / from ~/MVME/Snapshots/N (after a load the disks are private copies)",
         "linux [go]        at the 147-Bug> prompt: load Linux in RAM, shows the G to type; go: run it",
         "numbers in hex ($, 0x); registers d0-d7 a0-a7 sp pc usp isp msp vbr; + - without spaces: pc-2 a2+d1",
-        "keys: F5 stop/go  F7 trace  F8 proceed  F10 close  Up/Down history  PgUp/PgDn memory",
+        "keys: F5 stop/go  F6 next CPU  F7 trace  F8 proceed  F10 close  Up/Down history  PgUp/PgDn memory",
     };
     g_fill(DIS_ROW - 1, C_DIM, '-');
     g_put(DIS_ROW - 1, 2, C_HEAD, " help (any command closes it) ");
@@ -1698,8 +1782,10 @@ void Dbg_Draw(void) {
         seen_seq = seq;
         set_msg(C_PC, "stopped: %s", dc.reason);   // replaces "running" / "trace n"
         dis_follow = true;                  // a new stop: the code pane follows PC again
+        if (dc.stop_cpu >= 0) show_cpu(dc.stop_cpu);
     }
 
+    if (Smp_Index(Dbg_Cpu) >= Smp.n) show_cpu(0);   // fewer CPUs since the last reset
     bool parked = is_parked();
     g_clear();
     draw_status();
@@ -1729,7 +1815,7 @@ void Dbg_Draw(void) {
 //  Commands
 // ----------------------------------------------------------------------------
 static bool reg_value(const char *t, DWORD *v) {
-    MC680x0 *c = &System.Cpu;
+    MC680x0 *c = &Dbg_Cpu->Cpu;
     char n[8];
     int i;
     for (i = 0; t[i] && i < 7; i++) n[i] = (char)tolower((unsigned char)t[i]);
@@ -1794,8 +1880,21 @@ static bool need_stopped(void) {
     return false;
 }
 
+// s96: the breakpoint at the PC of the CPU that stopped and of the CPU shown is passed once
+static DWORD skip_mask(void) {
+    return (1u << Smp_Index(Dbg_Cpu)) | (dc.stop_cpu >= 0 ? 1u << dc.stop_cpu : 0);
+}
+
+// the CPU shown executes something (trace, proceed)
+static bool need_started(void) {
+    int i = Smp_Index(Dbg_Cpu);
+    if (Smp.c[i].run || i == 0) return true;
+    set_msg(C_RED, "CPU %d is not started", i);
+    return false;
+}
+
 static void dbg_go(void) {
-    dc.skip_once = true;
+    dc.skip = skip_mask();
     SDL_SetAtomicInt(&dc.state, DBG_RUNNING);
     set_msg(C_DIM, "running");
 }
@@ -1806,16 +1905,17 @@ static void dbg_stop(void) {
 }
 
 static void dbg_trace(int n) {
-    if (!need_stopped()) return;
+    if (!need_stopped() || !need_started()) return;
+    dc.step_cpu = Smp_Index(Dbg_Cpu);
     dc.steps = (n < 1) ? 1 : n;
-    dc.skip_once = true;
+    dc.skip = skip_mask();
     SDL_SetAtomicInt(&dc.state, DBG_STEPPING);
     set_msg(C_DIM, "trace %d", dc.steps);
 }
 
 static void dbg_proceed(void) {
-    if (!need_stopped()) return;
-    MC680x0 *c = &System.Cpu;
+    if (!need_stopped() || !need_started()) return;
+    MC680x0 *c = &Dbg_Cpu->Cpu;
     BYTE fc = (c->SR.sr & 0x2000) ? 6 : 2;
     BYTE op[2];
     if (dbg_code_readable(c->PC, fc) && dbg_read(c->PC, fc, op, 2)) {
@@ -1829,8 +1929,9 @@ static void dbg_proceed(void) {
         if (call) {
             static char buf[512];
             dc.tmp_bp = Cpu30_Disassemble(c->PC, fc, buf, false);
+            dc.tmp_cpu = Smp_Index(Dbg_Cpu);
             dc.tmp_on = true;
-            dc.skip_once = true;
+            dc.skip = skip_mask();
             SDL_SetAtomicInt(&dc.state, DBG_RUNNING);
             set_msg(C_DIM, "proceed to %08X", dc.tmp_bp);
             return;
@@ -1920,7 +2021,7 @@ static void dbg_command(char *cmd) {
         if (n > 1) {
             if (!parse_num(tok[1], &v)) { set_msg(C_RED, "bad address %s", tok[1]); return; }
             if (v & 1) { set_msg(C_RED, "odd address %08X (rs pc forces an odd PC: address error)", v); return; }
-            System.Cpu.PC = v;
+            Dbg_Cpu->Cpu.PC = v;
         }
         dbg_go();
     } else if (!strcmp(tok[0], "s")) {
@@ -1978,9 +2079,9 @@ static void dbg_command(char *cmd) {
         char r[4] = { 0 };
         for (int i = 0; i < 3 && tok[1][i]; i++) r[i] = (char)tolower((unsigned char)tok[1][i]);
         if ((r[0] == 'd' || r[0] == 'a') && r[1] >= '0' && r[1] <= '7' && r[2] == 0)
-            System.Cpu.R[(r[0] == 'a' ? 8 : 0) + (r[1] - '0')].l = v;
+            Dbg_Cpu->Cpu.R[(r[0] == 'a' ? 8 : 0) + (r[1] - '0')].l = v;
         else if (!strcmp(r, "pc"))
-            System.Cpu.PC = v;
+            Dbg_Cpu->Cpu.PC = v;
         else { set_msg(C_RED, "rs: D0-D7, A0-A7 or PC"); return; }
         set_msg(C_DIM, "%s = %08X", tok[1], v);
     } else if (!strcmp(tok[0], "bv") || !strcmp(tok[0], "nobv")) {
@@ -2020,7 +2121,7 @@ static void dbg_command(char *cmd) {
         dc.wa[dc.nwa].w = w;
         dc.nwa++;
         dbg_watch_on = true;
-        Mem30_WatchUpdate();                // mark the cached granules (emulation parked)
+        for (int i = 0; i < Smp.n; i++) Mem30_WatchUpdate(Smp_Cpu(i));                // mark the cached granules (emulation parked)
         wa_list();
     } else if (!strcmp(tok[0], "nowa")) {
         if (!need_stopped()) return;
@@ -2034,7 +2135,7 @@ static void dbg_command(char *cmd) {
             dc.nwa = j;
         }
         dbg_watch_on = (dc.nwa > 0);
-        Mem30_WatchUpdate();                // unmark what is no longer watched
+        for (int i = 0; i < Smp.n; i++) Mem30_WatchUpdate(Smp_Cpu(i));                // unmark what is no longer watched
         wa_list();
     } else if (!strcmp(tok[0], "hist")) {
         if (n > 1 && !strcmp(tok[1], "save")) {         // hist save [file]: text dump for archiving
@@ -2097,7 +2198,8 @@ static void dbg_command(char *cmd) {
         if (n == 1) { io_view = IO_NONE; return; }
         for (int i = 1; i < 9; i++)
             if (!strcmp(tok[1], names[i])) { io_view = i; return; }
-        set_msg(C_RED, "io pcc | vme | scc0 | scc1 | scsi | lance | rtc | bram");
+        if (!strcmp(tok[1], "smp")) { io_view = IO_SMP; return; }
+        set_msg(C_RED, "io pcc | vme | scc0 | scc1 | scsi | lance | rtc | bram | smp");
     } else if (!strcmp(tok[0], "fpu")) {
         io_view = IO_FPU;
         show_help = false;
@@ -2107,7 +2209,7 @@ static void dbg_command(char *cmd) {
         if (n == 1) { mmu_atc = false; mmu_follow = true; return; }
         if (!strcmp(tok[1], "atc")) { mmu_atc = true; return; }
         if (!parse_num(tok[1], &v)) { set_msg(C_RED, "mmu [atc | addr [fc] [w]]"); return; }
-        BYTE fc = (System.Cpu.SR.sr & 0x2000) ? 5 : 1;
+        BYTE fc = (Dbg_Cpu->Cpu.SR.sr & 0x2000) ? 5 : 1;
         bool w = false;
         for (int i = 2; i < n; i++) {
             if (!strcmp(tok[i], "w")) w = true;
@@ -2122,10 +2224,35 @@ static void dbg_command(char *cmd) {
         char m[COLS * 2];
         if (!Linux_Stage(&relay, m, sizeof(m))) { set_msg(C_RED, "%s", m); return; }
         if (go) {
-            System.Cpu.PC = relay;                  // the relay masks interrupts itself
+            CPU0->Cpu.PC = relay;                  // the relay masks interrupts itself
             dbg_go();
         }
         set_msg(C_HIGH, "%s", m);
+    } else if (!strcmp(tok[0], "snap")) {           // s94: works running or stopped (paused meanwhile)
+        bool save = (n > 2 && !strcmp(tok[1], "save")), load = (n > 2 && !strcmp(tok[1], "load"));
+        if (!save && !load) { set_msg(C_RED, "snap save name | snap load name   (~/MVME/Snapshots/name, or a path)"); return; }
+        char m[1400];
+        System_Pause();
+        bool ok = save ? Snapshot_Save(tok[2], m, sizeof(m)) : Snapshot_Load(tok[2], m, sizeof(m));
+        System_Resume();
+        set_msg(ok ? C_HIGH : C_RED, "%s", m);
+    } else if (!strcmp(tok[0], "cpu")) {            // s96
+        DWORD k = 0;
+        bool only = (n > 2 && !strcmp(tok[1], "only"));
+        if (n > 1 && !strcmp(tok[1], "all")) {
+            dc.only = -1;
+        } else if (n > 1) {
+            const char *t = tok[only ? 2 : 1];
+            char *e;
+            k = (DWORD)strtoul(t, &e, 10);
+            if (*e || k >= (DWORD)Smp.n) { set_msg(C_RED, "cpu [0-%d] | cpu only n | cpu all", Smp.n - 1); return; }
+            show_cpu((int)k);
+            dis_follow = true;
+            if (only) dc.only = (int)k;
+        }
+        k = (DWORD)Smp_Index(Dbg_Cpu);
+        if (dc.only < 0) set_msg(C_HIGH, "CPU %u of %d shown; br, bv and wa: all the CPUs", k, Smp.n);
+        else set_msg(C_HIGH, "CPU %u of %d shown; br, bv and wa: CPU %d only (cpu all: all)", k, Smp.n, dc.only);
     } else if (!strcmp(tok[0], "help") || !strcmp(tok[0], "?")) {
         show_help = true;
     } else {
@@ -2229,15 +2356,20 @@ bool Dbg_Event(void *ev) {
                     }
                     break;
                 case SDLK_PAGEUP:
-                    mem_addr = (mem_follow ? System.Cpu.R[15].l : mem_addr) - 16 * MEM_LINES;
+                    mem_addr = (mem_follow ? Dbg_Cpu->Cpu.R[15].l : mem_addr) - 16 * MEM_LINES;
                     mem_follow = false;
                     break;
                 case SDLK_PAGEDOWN:
-                    mem_addr = (mem_follow ? System.Cpu.R[15].l : mem_addr) + 16 * MEM_LINES;
+                    mem_addr = (mem_follow ? Dbg_Cpu->Cpu.R[15].l : mem_addr) + 16 * MEM_LINES;
                     mem_follow = false;
                     break;
                 case SDLK_F5:
                     if (SDL_GetAtomicInt(&dc.state) == DBG_STOPPED) dbg_go(); else dbg_stop();
+                    break;
+                case SDLK_F6:                       // s96: next CPU
+                    show_cpu((Smp_Index(Dbg_Cpu) + 1) % Smp.n);
+                    dis_follow = true;
+                    set_msg(C_DIM, "CPU %d of %d shown", Smp_Index(Dbg_Cpu), Smp.n);
                     break;
                 case SDLK_F7:
                     strcpy(last_cmd, "t");

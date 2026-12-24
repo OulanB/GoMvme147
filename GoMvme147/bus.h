@@ -42,9 +42,9 @@ bool FbPtrMEM30NOMMU(DWORD addr);           // framebuffer VRAM (fb.c): write en
 BYTE *GetPtrMEM30NOMMU(DWORD addr);
 BYTE *ReadPtrMEM30NOMMU(DWORD addr, DWORD len);
 
-void WriteMEM30(BYTE *a, DWORD d, BYTE s);
-void WriteMEM30NOMMU(BYTE *a, DWORD d, BYTE s);
-void ReadMEM30(BYTE *a, DWORD d, BYTE s);
-void ReadMEM30NOMMU(BYTE *a, DWORD d, BYTE s);
+void WriteMEM30(CPU30 *c30, BYTE *a, DWORD d, BYTE s);
+void WriteMEM30NOMMU(CPU30 *c30, BYTE *a, DWORD d, BYTE s);
+void ReadMEM30(CPU30 *c30, BYTE *a, DWORD d, BYTE s);
+void ReadMEM30NOMMU(CPU30 *c30, BYTE *a, DWORD d, BYTE s);
 
 #endif /* bus_h */

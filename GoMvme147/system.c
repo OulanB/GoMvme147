@@ -6,7 +6,9 @@
 //
 
 #include "system.h"
+#include "snapshot.h"
 #include "linux.h"
+#include "fb.h"                                     // s85: KEYMAP names
 #include <strings.h>      // strcasecmp
 #include <time.h>         // timegm (RTC_FIXED_DATE)
 
@@ -93,7 +95,7 @@ void initSystem(DWORD ramIN, DWORD ramVMEL) {
 
 
 DWORD getCpuReg(BYTE reg) {
-    Cpu30_UpdateSSP();
+    Cpu30_UpdateSSP(CPU0);
     switch (reg) {
         case 0:         // D0
         case 1:
@@ -113,11 +115,11 @@ DWORD getCpuReg(BYTE reg) {
         case 15:        // A7
         case 16:        // USP
         case 17:        // SSP
-            return System.Cpu.R[reg].l;
+            return CPU0->Cpu.R[reg].l;
         case 20:
-            return System.Cpu.PC;
+            return CPU0->Cpu.PC;
         case 21:
-            return (DWORD)(System.Cpu.SR.sr);
+            return (DWORD)(CPU0->Cpu.SR.sr);
         default:
             return 0xFFFFFFFF;
     }
@@ -156,7 +158,7 @@ DWORD getCpuReg(BYTE reg) {
 //                     is queued on the console input (SCC1 A) when its expect text has
 //                     been written on the console, in order (emulation thread: the run
 //                     stays deterministic). MVME_TRACE_UNTIL is armed after the last
-//                     send. Escapes in SEND and UNTIL: \r \n \s (space) \| \; \\
+//                     send. Escapes in SEND and UNTIL: \r \n \s (space) \| \; and \\ (backslash)
 //                     e.g. OS-9: "147-Bug>|g\r;RomBug:|hs\r" (prompts to check)
 //   MVME_TRACE_EXIT   (s84) 1: quit the emulator when the run is decided: end of the
 //                     reference reached (exit code 0), first divergence (exit code 1),
@@ -341,6 +343,8 @@ static inline void th_lanes_mix(const MC680x0 *c) {
     th_lane[0] = l0; th_lane[1] = l1; th_lane[2] = l2; th_lane[3] = l3;
 }
 
+void Trace_MixCpu(const CPU30 *c30) { if (th_ready) th_lanes_mix(&c30->Cpu); }
+
 static void th_emit(const char *line) {
     fputs(line, th_fd);
     fflush(th_fd);
@@ -367,7 +371,7 @@ static void th_emit(const char *line) {
 void trace_hash_step(void) {
     if (!th_ready) th_config();
     if (th_result >= 0) return;                 // decided: nothing more is written
-    const MC680x0 *c = &System.Cpu;
+    const MC680x0 *c = &CPU0->Cpu;
     char line[512];
     th_lanes_mix(c);
     ++th_n;
@@ -389,11 +393,11 @@ void trace_hash_step(void) {
         th_h = th_lane[0] ^ (th_lane[1] * 3) ^ (th_lane[2] * 5) ^ (th_lane[3] * 7);
         uint64_t hx = 0xcbf29ce484222325ULL;            // FPU, MMU, stacks: only at check points
         for (int i = 0; i < 8; i++) {
-            hx = (hx ^ System.Fpu.X[i].m) * 0x100000001b3ULL;
-            hx = (hx ^ System.Fpu.X[i].se) * 0x100000001b3ULL;
+            hx = (hx ^ CPU0->Fpu.X[i].m) * 0x100000001b3ULL;
+            hx = (hx ^ CPU0->Fpu.X[i].se) * 0x100000001b3ULL;
         }
-        hx = (hx ^ System.Fpu.FPCR.l) * 0x100000001b3ULL;
-        hx = (hx ^ System.Fpu.FPSR.l) * 0x100000001b3ULL;
+        hx = (hx ^ CPU0->Fpu.FPCR.l) * 0x100000001b3ULL;
+        hx = (hx ^ CPU0->Fpu.FPSR.l) * 0x100000001b3ULL;
         hx = (hx ^ c->TC.l) * 0x100000001b3ULL;
         hx = (hx ^ c->CRP.qw) * 0x100000001b3ULL;
         hx = (hx ^ c->SRP.qw) * 0x100000001b3ULL;
@@ -422,7 +426,41 @@ void trace_hash_step(void) {
         }
     }
 }
+
+// s94: the counters and the hash go on after a load: the check lines are those of an
+// uninterrupted run, and the lines of the reference before the snapshot are skipped
+void Trace_Snapshot(SNAP *s) {
+    struct { uint64_t n, lane[4]; int si; size_t sm, um; } v;
+    memset(&v, 0, sizeof(v));
+    v.n = th_n; memcpy(v.lane, th_lane, sizeof(th_lane)); v.si = th_si; v.sm = th_sm; v.um = th_um;
+    if (!Snapshot_Optional(s, "TRACE", &v, sizeof(v)) || Snapshot_Mode(s) != SNAP_LOAD) return;
+    if (!th_ready) th_config();
+    th_n = v.n; memcpy(th_lane, v.lane, sizeof(th_lane)); th_si = v.si; th_sm = v.sm; th_um = v.um;
+    char ref[512];
+    uint64_t skipped = 0;
+    while (th_ref_on && skipped < (th_n >> th_shift) && fgets(ref, sizeof(ref), th_ref)) skipped++;
+    fprintf(stderr, "TRACE_HASH: going on from pass %llu, %llu reference lines skipped\n",
+            (unsigned long long)th_n, (unsigned long long)skipped);
+}
+// MVME_SNAP_SAVE="passes|name": snapshot at the first end of slice after this pass, then the run goes on
+static void trace_snap_save(void) {
+    static uint64_t at = 0;
+    static const char *name = NULL;
+    static bool read = false;
+    if (!read) {
+        read = true;
+        const char *v = getenv("MVME_SNAP_SAVE");
+        if (v && strchr(v, '|')) { at = strtoull(v, NULL, 0); name = strchr(v, '|') + 1; }
+    }
+    if (name && th_n >= at) {
+        char m[1400];
+        Snapshot_Save(name, m, sizeof(m));
+        fprintf(stderr, "TRACE_HASH: snapshot at pass %llu\n", (unsigned long long)th_n);
+        name = NULL;
+    }
+}
 #else
+void Trace_Snapshot(SNAP *s) { (void)s; }
 int System_TraceResult(void) {
     return -1;
 }
@@ -503,6 +541,7 @@ static int SDLCALL emu_main(void *arg) {
             emu_paused = false;
             SDL_UnlockMutex(emu_lock);
             // resume: no catch-up
+            f_cur = 0;                      // s94: nominal time base set again (a snapshot may have been loaded)
             now = next = t_ref = t_prev = m_t = SDL_GetTicksNS();
             ticks_done = 0;
             m_c = System.cycles; m_s = System.stop_cycles; m_i = System.instructions;
@@ -514,10 +553,10 @@ static int SDLCALL emu_main(void *arg) {
         // the code it copies into low RAM (the frequency measurement runs on its stack, around
         // $3B00): supervisor PC below $8000, where the NetBSD kernel never executes
         // (tested once per 1 ms slice: no cost in the instruction loop)
-        DWORD pc = System.Cpu.PC;
+        DWORD pc = CPU0->Cpu.PC;
         // (s80: not once Linux is loaded, its kernel text starts at $2000)
         bool in_bug = ((pc >= 0xFF800000) && (pc < 0xFF840000)) ||
-                      ((pc < 0x8000) && (System.Cpu.SR.sr & 0x2000) && !System.linuxRunning);
+                      ((pc < 0x8000) && (CPU0->Cpu.SR.sr & 0x2000) && !System.linuxRunning);
         bool want = System.turbo && !in_bug;
         // nominal frequency of the slice: capped while 147Bug runs (see BUG_FREQ_MAX)
         DWORD fnom = System.freq;
@@ -560,10 +599,12 @@ static int SDLCALL emu_main(void *arg) {
         uint64_t s0    = System.stop_cycles;
         bool     io0   = System.Io.Scsi.active;     // SCSI command in progress at the start of the slice
 
-        if (dmode == DBG_SLICE_DEBUG)
-            Cpu30_RunForDebug(slice);
+        if (Smp.n > 1)                      // s95: several CPUs, in turn
+            Smp_Run(slice, dmode == DBG_SLICE_DEBUG);
+        else if (dmode == DBG_SLICE_DEBUG)
+            Cpu30_RunForDebug(CPU0, slice);
         else
-            Cpu30_RunFor(slice);
+            Cpu30_RunFor(CPU0, slice);
 
         if (System.sysreset_req) {          // SYSRESET (VMEchip SRESET) during the slice
             System.sysreset_req = false;
@@ -571,6 +612,10 @@ static int SDLCALL emu_main(void *arg) {
             Io_Reset();                     // PCC, VMEchip, SCC (as the RESET switch)
             System_Reset();                 // CPU (vectors from the ROM), LANCE, SCSI
         }
+
+#ifdef TRACE_HASH
+        trace_snap_save();                  // s94: MVME_SNAP_SAVE
+#endif
 
         uint64_t dc = System.cycles - c0;
         uint64_t ds = System.stop_cycles - s0;
@@ -599,7 +644,7 @@ static int SDLCALL emu_main(void *arg) {
             // speed it is too slow and the console ran at about a third of SERIAL_BAUD.
             // s73: also while a serial channel receives, and while the LANCE sends or receives
             // a frame or host frames wait for it (network throughput).
-            bool io_wait = io0 || System.Io.Scsi.active || Serials_Busy() || Lance_Busy();
+            bool io_wait = io0 || System.Io.Scsi.active || Serials_Busy() || Lance_Busy() || Smp_Busy(dc);
             if ((ds * 2 > dc) && !io_wait) {
                 // mostly in STOP: at least the nominal speed, as in normal mode.
                 // Sleep until the deadline; if the wake-up is late (macOS coalesces
@@ -915,11 +960,15 @@ bool loadSystemConfig(char *name) {
     char xname[1024];
     FILE *fd = fopen(expandPathOr(name, xname), "rt");
     System.pasteRate = 100;                         // no PASTE_RATE line (or no file): 100 characters/s
+    System.keymap = 0;                              // s85: no KEYMAP line: host layout
+    System.keySymbolic = false;                     // s85: no KEY_INPUT line: physical
     if (fd) {
         System.romFile[0][0] = 0;                   // no ROM_BANKx line: empty bank
         System.romFile[1][0] = 0;
         System.dumpConsole[0] = 0;                  // no DUMP_CONSOLE line: no dump
         System.fbWidth = 0;                         // no FRAMEBUFFER line: none
+        System.ncpu = 1;                                // no NCPU line: one CPU
+        System.smpThreads = false;                      // no SMP_THREADS line: CPUs in turn
         for (int i = 0; i < 7; i++)
             System.scsiMmap[i] = false;             // no SCSIMODE line: RAM copies
         Net_ConfigDefaults();                       // no NET_xxx line: net.h defaults
@@ -935,6 +984,14 @@ bool loadSystemConfig(char *name) {
                     System.size_ramIN = (DWORD)strtoul(param, NULL, 10) * 1024u;
                 } else if (strcmp("RAML", word) == 0) {
                     System.size_ramVMEL = (DWORD)strtoul(param, NULL, 10) * 1024u;
+                } else if (strcmp("NCPU", word) == 0) {       // s95
+                    int n = atoi(param);
+                    if (n >= 1 && n <= SMP_MAX)
+                        System.ncpu = n;
+                    else
+                        fprintf(stderr, "NCPU %s : 1 to %d expected\n", param, SMP_MAX);
+                } else if (strcmp("SMP_THREADS", word) == 0) {        // s98
+                    System.smpThreads = atoi(param) != 0;
                 } else if (strcmp("CPUFREQ", word) == 0) {
                     System.freq = atoi(param);
                 } else if (strcmp("CTRLH", word) == 0) {
@@ -977,6 +1034,14 @@ bool loadSystemConfig(char *name) {
                     snprintf(System.linuxCmdline, sizeof(System.linuxCmdline), "%s", cfgRest);
                 } else if (strcmp("LINUX_MEM_MAX", word) == 0) { // MB, 0 = all the RAM (3 GB max)
                     System.linuxMemMax = (DWORD)strtoul(param, NULL, 10);
+                } else if (strcmp("KEYMAP", word) == 0) {      // s85: guest layout host, us, us-mac, fr, fr-mac
+                    int k = Fb_KeymapParse(param);
+                    if (k >= 0) System.keymap = k;
+                    else fprintf(stderr, "KEYMAP %s ignored (host, us, us-mac, fr, fr-mac)\n", param);
+                } else if (strcmp("KEY_INPUT", word) == 0) {   // s85: physical or symbolic
+                    if (strcmp(param, "symbolic") == 0) System.keySymbolic = true;
+                    else if (strcmp(param, "physical") == 0) System.keySymbolic = false;
+                    else fprintf(stderr, "KEY_INPUT %s ignored (physical, symbolic)\n", param);
                 } else if (strcmp("PASTE_RATE", word) == 0) {  // s83: characters/s, 0 = unlimited
                     System.pasteRate = (DWORD)strtoul(param, NULL, 10);
                 } else if (Net_ConfigLine(word, param)) {     // NET_SLIRP_DHCP, NET_SLIRP_HOSTNAME, NET_HOSTFWD_TCP/_UDP
@@ -1148,6 +1213,17 @@ bool saveSystemConfig(char *name) {
         fprintf(fd, "# Framebuffer paste (Ctrl+Shift+V) in characters per second, 0 = unlimited\n");
         fprintf(fd, "# (X11: keep it below what the X client consumes, or the X server swallows the memory)\n");
         fprintf(fd, "PASTE_RATE %u\n", (unsigned)System.pasteRate);
+        fprintf(fd, "# Framebuffer keyboard (s85): guest layout for the paste and the symbolic typing\n");
+        fprintf(fd, "# (host, us, us-mac, fr, fr-mac); KEY_INPUT physical (key positions) or symbolic (characters)\n");
+        fprintf(fd, "KEYMAP %s\n", Fb_KeymapName(System.keymap));
+        fprintf(fd, "KEY_INPUT %s\n", System.keySymbolic ? "symbolic" : "physical");
+
+        fprintf(fd, "# Number of CPUs (1 to %d), applied at start-up and RESET. 1: standard MVME147. More: SMP controller at\n", SMP_MAX);
+        fprintf(fd, "# FFFEA000, only CPU 0 runs until the guest starts the others (kernel with SMP support needed)\n");
+        fprintf(fd, "NCPU %d\n", System.ncpu > 1 ? System.ncpu : 1);
+        fprintf(fd, "# With several CPUs: 0 they run in turn, in one host thread (reproducible, no speed gain);\n");
+        fprintf(fd, "# 1 each CPU has its host thread. The debugger always uses the turns\n");
+        fprintf(fd, "SMP_THREADS %d\n", System.smpThreads ? 1 : 0);
 
         fprintf(fd, "# FPU model : 68881 or 68882 (FSAVE frame sizes)\n");
         fprintf(fd, "FPU %d\n", System.is68882 ? 68882 : 68881);
@@ -1215,7 +1291,8 @@ bool saveSystemConfig(char *name) {
 void System_Reset(void) {
     System.linuxRunning = false;
     Fb_Reset();
-    Cpu30_Reset();
+    Smp_Reset();                                    // s95: secondaries stopped
+    Cpu30_Reset(CPU0);
     Lance_Reset();
     Scsi_Reset();
     // s80 / s82: Linux at reset, without 147Bug. s84: also in TRACE_MODE (Linux reference),

@@ -69,6 +69,29 @@
 - Conversion: value = m x 2^e with e = biased exponent - 16383 - 63 (68881 convention, also for exponent 0, see fpu-68881-emulation.md; s38); m x 2^e (e >= 0) or m x 5^-e (e < 0) as a big integer in base 10^9 (up to ~11 500 digits), rounded half up; results cached per register (recomputed only when the register changes). "denormal" = exponent 0 with the integer bit clear; exponent 0 with the integer bit set is a normal number (2^-16383).
 - Checked: pi = +3.1415926535897932385e+0, largest = +1.1897314953572317650e+4932, 0.1 = +1.0000000000000000000e-1, smallest denormal 0000 0000000000000001 = +1.8225997659412373013e-4951.
 
+## Several CPUs (s96, 2026-12-23; the 4 references pass on the Mac)
+- s98: with `SMP_THREADS 1` (one host thread per CPU, smp.md) the CPUs run in turn while the debugger traces or has breakpoints, vector stops, watchpoints or `hist on`; the threads come back when nothing is left. Stop, registers and snapshots work in both modes.
+- With `NCPU` > 1, line 2 lists the CPUs: `[1r]` = the one shown; r running, s STOP, h HALT, - not started. Registers, code, memory, `mmu`, `fpu`, `rs`, `g addr` concern the CPU shown (memory read through its MMU).
+- `cpu n` shows CPU n, F6 the next one, `cpu` alone tells the state. A stop shows the CPU that caused it; a stop asked by the user keeps the CPU shown.
+- `br`, `bv`, `wa` apply to all the CPUs; `cpu only n` limits them to CPU n, `cpu all` goes back. The reason of the stop names the CPU.
+- `t` and `p` count and stop on the CPU shown; the others run meanwhile. All the CPUs stop together.
+- `hist` records all the CPUs in the order of execution, with the CPU number on each line.
+- `io smp`: counter, state, interrupts, IPI, timer and start registers of each CPU. The disassembly names the controller registers.
+- A stop, even in the middle of the turn of a CPU, does not change what is executed afterwards: 4 CPU trace identical to the reference after several hundred stops, traces and proceeds on all the CPUs.
+- Dbg_BeforeOp / Dbg_AfterOp work on `Smp_Current`; the window on `Dbg_Cpu`. `linux go` always acts on CPU 0.
+
+## Snapshots (s94, 2026-12-23; tested on the Mac: NetBSD 11.1, 768 MB, four mapped disks (28 GB), framebuffer; loaded in 0.3 s, RAM file 52 MB)
+- `snap save name` / `snap load name`: the whole machine, to / from `~/MVME/Snapshots/name` (or a path). Works running or stopped (the emulation is paused meanwhile). `MVME_SNAPSHOT=name` in the environment starts the emulator from a snapshot; it exits with an error if it cannot be loaded.
+- A snapshot is a directory: `state` (CPU, FPU, MMU, page cache, devices), `ram` (compressed, zero blocks omitted), `diskN.img` (copy of each disk; a clone on APFS, so little space is used), `info.txt` (readable summary).
+- After a load the disks are **private copies**: the guest reads and writes them normally, but nothing is written to your disk images nor to the snapshot. The changes are lost at exit, even after a clean `halt`. They can be kept only by saving another snapshot.
+- To put the changes back into the real images: `halt` in the guest, `snap save name2`, quit, then copy `name2/diskN.img` over the image (`cp -c` on APFS). This drops whatever was written to the image since the first snapshot.
+- s94b: the SCSI window of the configuration UI shows such a disk as "private", "snapshot name: changes lost at exit"; its Save button is refused.
+- `snap load` in a running session abandons that session like a power cut: shut the guest down first, or start with `MVME_SNAPSHOT`.
+- Refused, with the reason and before anything is modified: other emulator version (structure layout), other ROMs, other RAM or framebuffer size, other SCSI devices, damaged or missing file. The disk "save" of the UI is refused for a disk that comes from a snapshot.
+- Not saved: TCP connections of the host network (ssh sessions are cut), contents of CD-ROM and tape files (reopened at their path, so they must not change).
+- TRACE_MODE only: `MVME_SNAP_SAVE="passes|name"` saves at a given pass during a run. A run restarted from it is compared with the rest of the reference.
+- Files: snapshot.c / snapshot.h, plus one `X_Snapshot` function in io.c, lance.c, serial.c, net.c, fb.c, system.c for their static variables.
+
 ## Views (100 x 44 text grid, green, resizable window)
 - Status line (state, reason, cycles, instructions, CPU STOP/HALT; the counters move right of a long reason), row 1: symbol of PC, PC, decoded SR, USP/ISP/MSP (R[16..18]), D0-D7, A0-A7, VBR, SFC, DFC, CACR, CAAR, IPL, last vector; TC, CRP, SRP, TT0, TT1, MMUSR; FPCR, FPSR, FPIAR, FP0-FP7 (exact, 10 digits).
 - Code pane: 18 lines, follows PC (`>` PC, `*` breakpoint); `d addr` fixes it until the next stop; fc 6 / 2 by mode.
@@ -78,7 +101,7 @@
 
 ## Keys and commands
 - F5 stop / go, F7 trace, F8 proceed, F10 close, Enter (empty: repeat t / p), Up / Down history, PgUp / PgDn memory, Esc clear line.
-- `g [addr]`, `s`, `t [n]`, `p`, `br [addr ...]` / `nobr [addr|all]`, `d [addr]`, `m [addr [fc]]`, `rs reg value` (D0-D7, A0-A7, PC), `bv [vec ...]` / `nobv [vec|all]` (number in hex or bus addr ill zero chk trapv priv trace linea linef fmt spur trap0-trap15), `wa addr [len] [r|w|rw]` / `nowa [addr|all]`, `hist [on|off]`, `hist save [file]`, `sym [file.map | on | off | check]`, `ln expr`, `io [device]`, `mmu [atc | addr [fc] [w]]`, `fpu`, `help` / `?`. The `no...` commands without argument also remove everything.
+- `g [addr]`, `s`, `t [n]`, `p`, `br [addr ...]` / `nobr [addr|all]`, `d [addr]`, `m [addr [fc]]`, `rs reg value` (D0-D7, A0-A7, PC), `bv [vec ...]` / `nobv [vec|all]` (number in hex or bus addr ill zero chk trapv priv trace linea linef fmt spur trap0-trap15), `wa addr [len] [r|w|rw]` / `nowa [addr|all]`, `hist [on|off]`, `hist save [file]`, `sym [file.map | on | off | check]`, `ln expr`, `io [device]`, `mmu [atc | addr [fc] [w]]`, `fpu`, `snap save|load name`, `cpu [n | only n | all]`, `help` / `?`. The `no...` commands without argument also remove everything.
 - Expressions without spaces: terms joined by + and -, a term being a register (d0-d7 a0-a7 sp pc usp isp msp vbr), a kernel symbol or a hex number: `pc-2`, `a2+d1`, `a6-$1C`, `fault+10`.
 
 ## Validation (TRACE_MODE reference, 130 lines; all conforming)

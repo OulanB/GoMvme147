@@ -2023,7 +2023,7 @@ void Scsi_Connect(void) {
         }
     }
 #ifdef DEBUG_SCSI
-    SCSI_DBG("%08X: SCSI : init %d devices\n", System.Cpu.PC, bus->dev_count);
+    SCSI_DBG("%08X: SCSI : init %d devices\n", CPU0->Cpu.PC, bus->dev_count);
 #endif
 }
 
@@ -2079,6 +2079,16 @@ bool Scsi_LoadDevice(int lun, const char *name) {
     }
 }
 
+// s94b: file of the snapshot the disk of the lun comes from (private mapping, never written), or NULL
+const char *Scsi_SnapshotFile(int lun) {
+    SCSI_BUS *bus = &System.Io.Scsi.bus;
+    for (int i = 1; i < bus->dev_count; i++) {
+        const SCSI_DEV *d = &bus->dev[i];
+        if (d->id == lun && d->kind == 0 && d->disc.disk != NULL && d->disc.snapFile[0]) return d->disc.snapFile;
+    }
+    return NULL;
+}
+
 // true if the image of the lun is mapped on its file (mmap), false in RAM, tape or nothing
 bool Scsi_DeviceMmap(int lun) {
     int index = (lun >= 0 && lun < 8) ? id_to_index(lun) : 0;
@@ -2129,7 +2139,8 @@ char *Scsi_PathPtr(int lun, bool name) {
 }
 
 //
-// Called by Cpu30_RunFor() on every instruction, but only if card->active.
+// Called by Io_Service() after every instruction, but only while card->active
+// (Io_Reschedule sets the device deadline to 0 then).
 // card->active is set to true by every entry point (register access, DMA,
 // reset, delay()) and recomputed here: it only goes back to false when no
 // timer is armed any more.  The device timers (dev[].timer) are only

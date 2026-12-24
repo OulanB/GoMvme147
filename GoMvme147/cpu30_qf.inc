@@ -7,30 +7,30 @@
 // instructions going through the _QG_); qg_bind picks the fused function when it exists.
 //
 #define QF1(ON, SN, SM) \
-static void _QF1_##ON##_##SN(const OP *op) { \
+static void _QF1_##ON##_##SN(CPU30 *c30, const OP *op) { \
     if (SM != EA_NONE) { \
-        ea30_do(SM, &op->eas, &cpu->s, !(cpu->wead), op->reas); \
-        if (System.bus != BUS_OK) return; \
+        ea30_do(c30, SM, &op->eas, &cpu->s, !(cpu->wead), op->reas); \
+        if (cpu->bus != BUS_OK) return; \
     } \
-    _OP_##ON(op); \
-    if (System.bus != BUS_OK) return; \
+    _OP_##ON(c30, op); \
+    if (cpu->bus != BUS_OK) return; \
     if (cpu->vector != 0) return; \
-    if (cpu->wead) ea30_write(SM, &op->eas, &cpu->s); \
+    if (cpu->wead) ea30_write(c30, SM, &op->eas, &cpu->s); \
 }
 #define QF2(ON, SN, DN, SM, DM) \
-static void _QF2_##ON##_##SN##_##DN(const OP *op) { \
+static void _QF2_##ON##_##SN##_##DN(CPU30 *c30, const OP *op) { \
     if (SM != EA_NONE) { \
-        ea30_do(SM, &op->eas, &cpu->s, true, op->reas); \
-        if (System.bus != BUS_OK) return; \
+        ea30_do(c30, SM, &op->eas, &cpu->s, true, op->reas); \
+        if (cpu->bus != BUS_OK) return; \
     } \
     if (DM != EA_NONE) { \
-        ea30_do(DM, &op->ead, &cpu->d, !(cpu->wead), op->read); \
-        if (System.bus != BUS_OK) return; \
+        ea30_do(c30, DM, &op->ead, &cpu->d, !(cpu->wead), op->read); \
+        if (cpu->bus != BUS_OK) return; \
     } \
-    _OP_##ON(op); \
-    if (System.bus != BUS_OK) return; \
+    _OP_##ON(c30, op); \
+    if (cpu->bus != BUS_OK) return; \
     if (cpu->vector != 0) return; \
-    if (cpu->wead) ea30_write(DM, &op->ead, &cpu->d); \
+    if (cpu->wead) ea30_write(c30, DM, &op->ead, &cpu->d); \
 }
 
 QF1(tst, IDA, EA_IDA)

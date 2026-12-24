@@ -1,20 +1,20 @@
 # GoMvme147: configuration user interface (ui.c, microui + SDL rendering)
 
-History: rewritten 2026-11-26 (s11-s14), reorganised by kind of setting 2026-11-30 (s53), tiling and widths adjusted, console dump added (s54), framebuffer row in Board (s59), SCSI mmap checkbox and more framebuffer modes (s65), RTC base 1970 (s75), Linux window (s82), Keyboard window (s83). Settings reference: configuration-guide.md section 1.1. Framebuffer window (F11): framebuffer.md.
+History: rewritten 2026-11-26 (s11-s14), reorganised by kind of setting 2026-11-30 (s53), tiling and widths adjusted, console dump added (s54), framebuffer row in Board (s59), SCSI mmap checkbox and more framebuffer modes (s65), RTC base 1970 (s75), Linux window (s82), Keyboard window (s83), CPUs and threads (s96, s98). Settings reference: configuration-guide.md section 1.1. Framebuffer window (F11): framebuffer.md.
 
 ## Windows (s53)
 One window per kind of setting; every configuration keyword is reachable except BRAM (written by Save Config, shown by the debugger).
 
 | Window | Content | Applied |
 |---|---|---|
-| Board | CPU frequency (list 16-400 MHz), Turbo, FPU 68881/68882, Power-up test; RAM (8/16/32 MB) and VME RAM (0-512 MB, 1, 2, 3 GB) on one row (s59); FB row: framebuffer mode (none, 640x480x8, 800x600x8, 1024x768x8, 1152x900x8, 1280x1024x8, then 1024x768, 1152x722, 1280x720, 1280x1024 (16 only), 1728x1084 in 16 bpp, and 1024x768, 1152x722, 1280x720, 1728x1084 in 32 bpp) and the "(R) reset on exit" mark for RAM, VME RAM, FPU and FB | on exit; RAM, VME RAM, FPU, FB: reset |
+| Board | CPU frequency (list 16-400 MHz), Turbo, FPU 68881/68882, Power-up test; RAM (8/16/32 MB) and VME RAM (0-512 MB, 1, 2, 3 GB) on one row (s59); FB row: framebuffer mode (none, 640x480x8, 800x600x8, 1024x768x8, 1152x900x8, 1280x1024x8, then 1024x768, 1152x722, 1280x720, 1280x1024 (16 only), 1728x1084 in 16 bpp, and 1024x768, 1152x722, 1280x720, 1728x1084 in 32 bpp) and the "(R) reset on exit" mark for RAM, VME RAM, FPU, FB and CPUs; "CPUs" (1 to 16, NCPU, s96) and the "threads" checkbox (SMP_THREADS, s98: one host thread per CPU) | on exit; RAM, VME RAM, FPU, FB, CPUs: reset; threads: at once |
 | Firmware | ROM bank 1 / 2: path field, Load… (dialog), Clear, size loaded or "empty (FF)"; RTC year base button cycling 1968 (NetBSD) / 1970 (Linux) / 1900 (OS-9) (s75); Sync with host clock | ROM: reset (Bus_LoadRoms in System_Restart); RTC base on exit, clock rewritten when synchronised |
 | SCSI | per lun: type popup, type ("Cdrom (S)" when a change is pending, the path column then says what is plugged now), Save, Load, "mmap" checkbox for disks and CD-ROMs (SCSIMODE, s65; "mmap (S)" while it differs from the mode of the loaded image; nothing for tapes), image path | image on exit if the type is unchanged; type at the next start; mmap at the next load (start, Load Config; Load applies the checkbox at once). Switching a disk from RAM to mmap: Save first, the RAM copy is dropped |
 | Serial ports | rate, SDL Backspace -> DEL (CTRLH), per port SDL / pty / link | on exit (Terminal_Reconfigure) |
 | Network | information: network/prefix, gateway, DNS, guest address (fixed), slirp running/off, pending changes; host name, TCP forwards, UDP forwards (`h:g[,h:g…]` or `none`) | next start |
 | Debugger | Map (SYMBOLS): path, Load…, Clear; Dump (DUMP_CONSOLE): path, File… (save dialog), Clear; symbol count and dump state | on exit (Dbg_LoadSymbols / Dbg_ClearSymbols, Terminal_SetDump) |
 | Linux (s82, closed by default) | LINUX_KERNEL (path, Load…, Clear, then `ELF 68k, x MB, entry …` or the error), LINUX_INITRD, LINUX_CMDLINE, LINUX_MEM_MAX (all, 16 MB … 3 GB), LINUX_BOOT checkbox, "Boot now" (armed like RESET: reset on exit, then Linux once) | on exit, used at the next reset |
-| Keyboard (s83, closed by default) | PASTE_RATE (unlimited, 25 … 800 characters/s), paste in progress (bytes, %) and Cancel | on exit |
+| Keyboard (s83, closed by default) | PASTE_RATE (unlimited, 25 … 800 characters/s), guest keyboard layout (KEYMAP: host, us, us-mac, fr, fr-mac, s85), "Symbolic typing" checkbox (KEY_INPUT, s85; "(needs a guest layout)" with host), paste in progress (bytes, %) and Cancel | on exit |
 | Session | config file; Save Config, Save As, Load Config, Windows… (show/hide the others); RESET, ABORT, Lock layout, Default layout; status line | — |
 
 Marks: (R) applied by a reset (armed automatically), (S) at the next start. Refused values (host name, forward lists, map file) keep the previous value; the reason goes to the status line and stderr.

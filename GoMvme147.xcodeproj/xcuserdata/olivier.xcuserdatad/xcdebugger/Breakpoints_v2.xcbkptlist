@@ -16,7 +16,7 @@
             endingColumnNumber = "9223372036854775807"
             startingLineNumber = "209"
             endingLineNumber = "209"
-            landmarkName = "ReadMEM30NOMMU(dataPtr, addr, s)"
+            landmarkName = "ReadMEM30NOMMU(c30, dataPtr, addr, s)"
             landmarkType = "9">
          </BreakpointContent>
       </BreakpointProxy>
@@ -32,7 +32,7 @@
             endingColumnNumber = "9223372036854775807"
             startingLineNumber = "207"
             endingLineNumber = "207"
-            landmarkName = "ReadMEM30NOMMU(dataPtr, addr, s)"
+            landmarkName = "ReadMEM30NOMMU(c30, dataPtr, addr, s)"
             landmarkType = "9">
          </BreakpointContent>
       </BreakpointProxy>
@@ -48,7 +48,7 @@
             endingColumnNumber = "9223372036854775807"
             startingLineNumber = "272"
             endingLineNumber = "272"
-            landmarkName = "WriteMEM30NOMMU(dataPtr, addr, s)"
+            landmarkName = "WriteMEM30NOMMU(c30, dataPtr, addr, s)"
             landmarkType = "9">
          </BreakpointContent>
       </BreakpointProxy>

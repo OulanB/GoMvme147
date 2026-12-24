@@ -18,11 +18,11 @@
 
 #include "mem30.h"
 
-void Mmu30_ReadReg(const EA *ea, EAV *v);              // mmu30.c
-void Mmu30_WriteReg(const EA *ea);                     // mmu30.c
-void ea30_bad_write(const EA *ea);                  // ea30.c: error message (unknown mode)
-void doEa30(const EA *ea, EAV *v, bool inc, bool read);   // ea30.c: variable mode (FPU, PMMU)
-void writeEa30(const EA *ea, EAV *v);                      // ea30.c
+void Mmu30_ReadReg(CPU30 *c30, const EA *ea, EAV *v);              // mmu30.c
+void Mmu30_WriteReg(CPU30 *c30, const EA *ea);                     // mmu30.c
+void ea30_bad_write(CPU30 *c30, const EA *ea);                  // ea30.c: error message (unknown mode)
+void doEa30(CPU30 *c30, const EA *ea, EAV *v, bool inc, bool read);   // ea30.c: variable mode (FPU, PMMU)
+void writeEa30(CPU30 *c30, const EA *ea, EAV *v);                      // ea30.c
 
 typedef union EXTW30 {
     WORD w;
@@ -45,8 +45,8 @@ typedef union EXTW30 {
 } EXTW30;
 
 // USP : 16 ISP : 17 MSP : 18
-static inline void doSSP30(void) {
-    MC680x0 *const cpu = &System.Cpu;
+static inline void doSSP30(CPU30 *c30) {
+    MC680x0 *const cpu = &c30->Cpu;
     BYTE new = (cpu->SR.S) ? ((cpu->SR.M) ? 2 : 1) : 0;
     if (cpu->SSP != new) {              // change to do
         cpu->R[16+cpu->SSP].l = cpu->R[15].l;       // put old stack back
@@ -60,8 +60,8 @@ static inline void doSSP30(void) {
     }
 }
 
-static inline __attribute__((always_inline)) void ea30_do(const int mode, const EA *ea, EAV *v, bool inc, bool read) {
-    MC680x0 *const c = &System.Cpu;
+static inline __attribute__((always_inline)) void ea30_do(CPU30 *c30, const int mode, const EA *ea, EAV *v, bool inc, bool read) {
+    MC680x0 *const c = &c30->Cpu;
     MEM offset;
     EXTW30 ext;
     v->addr.l = 0x00000000;
@@ -89,7 +89,7 @@ static inline __attribute__((always_inline)) void ea30_do(const int mode, const 
         case EA_IA:                                            // indirect (An)
             v->addr.l = c->R[ea->reg].l;
             if (read) {
-                get30((BYTE *) &v->data, v->addr.l, ea->isize);
+                get30(c30, (BYTE *) &v->data, v->addr.l, ea->isize);
                 if (ea->isize == 2) {               // sign extension on .W
                     v->data.sl = v->data.sw[0];
                 }
@@ -105,7 +105,7 @@ static inline __attribute__((always_inline)) void ea30_do(const int mode, const 
                         c->R[ea->reg].l += ea->isize;
                     }
                 }
-                get30((BYTE *) &v->data, v->addr.l, ea->isize);
+                get30(c30, (BYTE *) &v->data, v->addr.l, ea->isize);
                 if (ea->isize == 2) {               // sign extension on .W
                     v->data.sl = v->data.sw[0];
                 }
@@ -121,7 +121,7 @@ static inline __attribute__((always_inline)) void ea30_do(const int mode, const 
                 if (inc) { // || (System.CpuId > 1)) {
                     c->R[ea->reg].l = v->addr.l;
                 }
-                get30((BYTE *) &v->data, v->addr.l, ea->isize);
+                get30(c30, (BYTE *) &v->data, v->addr.l, ea->isize);
                 if (ea->isize == 2) {               // sign extension on .W
                     v->data.sl = v->data.sw[0];
                 }
@@ -129,12 +129,12 @@ static inline __attribute__((always_inline)) void ea30_do(const int mode, const 
             return;
         case EA_IDA:                                        // indirect (d16,An)
             v->addr.l = c->R[ea->reg].l;
-            fetch30((BYTE *) & offset.w[0]);
-            if (System.bus != BUS_OK) return;
+            fetch30(c30, (BYTE *) & offset.w[0]);
+            if (c30->Cpu.bus != BUS_OK) return;
             v->addr.sl += offset.sw[0];                    // with sign extension
             if (read) {
-                get30((BYTE *) &v->data, v->addr.l, ea->isize);
-                if (System.bus != BUS_OK) return;
+                get30(c30, (BYTE *) &v->data, v->addr.l, ea->isize);
+                if (c30->Cpu.bus != BUS_OK) return;
                 if (ea->isize == 2) {               // sign extension on .W
                     v->data.sl = v->data.sw[0];
                 }
@@ -142,8 +142,8 @@ static inline __attribute__((always_inline)) void ea30_do(const int mode, const 
             return;
         case EA_IDAX:                                        // indirect (d8, Xn.s, An)
             v->addr.l = c->R[ea->reg].l;
-            fetch30((BYTE *) &ext.w);
-            if (System.bus != BUS_OK) return;
+            fetch30(c30, (BYTE *) &ext.w);
+            if (c30->Cpu.bus != BUS_OK) return;
             if (ext.f) {    // new modes
                 // c->desassOne = 1;
                 // fprintf(stderr, "020 adressing mode at %08X\n", c->PC-4);
@@ -158,34 +158,34 @@ static inline __attribute__((always_inline)) void ea30_do(const int mode, const 
                     offset.sl <<= ext.sc;
                 }
                 if (ext.bdsz == 2) {                                // base displacement is disp
-                    fetch30((BYTE *) &disp.w[0]); disp.sl = disp.sw[0];
-                    if (System.bus != BUS_OK) return;
+                    fetch30(c30, (BYTE *) &disp.w[0]); disp.sl = disp.sw[0];
+                    if (c30->Cpu.bus != BUS_OK) return;
                 } else if (ext.bdsz == 3) {
-                    fetch30((BYTE *) &disp.w[1]);
-                    if (System.bus != BUS_OK) return;
-                    fetch30((BYTE *) &disp.w[0]);
-                    if (System.bus != BUS_OK) return;
+                    fetch30(c30, (BYTE *) &disp.w[1]);
+                    if (c30->Cpu.bus != BUS_OK) return;
+                    fetch30(c30, (BYTE *) &disp.w[0]);
+                    if (c30->Cpu.bus != BUS_OK) return;
                 }
                 v->addr.l += disp.l;
                 if (ext.ii == 0) {
                     v->addr.l += offset.l;
                 } else {
                     if ((ext.ii & 3) == 2) {
-                        fetch30((BYTE *) &outer.w[0]); outer.sl = outer.sw[0];
-                        if (System.bus != BUS_OK) return;
+                        fetch30(c30, (BYTE *) &outer.w[0]); outer.sl = outer.sw[0];
+                        if (c30->Cpu.bus != BUS_OK) return;
                     } else if ((ext.ii & 3) == 3) {
-                        fetch30((BYTE *) &outer.w[1]);
-                        if (System.bus != BUS_OK) return;
-                        fetch30((BYTE *) &outer.w[0]);
-                        if (System.bus != BUS_OK) return;
+                        fetch30(c30, (BYTE *) &outer.w[1]);
+                        if (c30->Cpu.bus != BUS_OK) return;
+                        fetch30(c30, (BYTE *) &outer.w[0]);
+                        if (c30->Cpu.bus != BUS_OK) return;
                     }
                     if (ext.ii & 4) {                           // postindexed
-                        get30((BYTE *) &v->addr.l, v->addr.l, 4);
+                        get30(c30, (BYTE *) &v->addr.l, v->addr.l, 4);
                         v->addr.l += offset.l;
                     } else {
-                        get30((BYTE *) &v->addr.l, v->addr.l + offset.l, 4);
+                        get30(c30, (BYTE *) &v->addr.l, v->addr.l + offset.l, 4);
                     }
-                    if (System.bus != BUS_OK) return;
+                    if (c30->Cpu.bus != BUS_OK) return;
                     v->addr.l += outer.l;
                 }
             } else {        // old plus scale
@@ -195,30 +195,30 @@ static inline __attribute__((always_inline)) void ea30_do(const int mode, const 
                 v->addr.sl += (SBYTE) ext.d8;                 // with sign extension
             }
             if (read) {
-                get30((BYTE *) &v->data, v->addr.l, ea->isize);
+                get30(c30, (BYTE *) &v->data, v->addr.l, ea->isize);
                 if (ea->isize == 2) {               // sign extension on .W
                     v->data.sl = v->data.sw[0];
                 }
             }
             return;
         case EA_IXW:
-            fetch30((BYTE *) & v->addr.w[0]);
-            if (System.bus != BUS_OK) return;
+            fetch30(c30, (BYTE *) & v->addr.w[0]);
+            if (c30->Cpu.bus != BUS_OK) return;
             v->addr.sl = v->addr.sw[0];                           // sign extension
             if (read) {
-                get30((BYTE *) &v->data.w[0], v->addr.l, ea->isize);
+                get30(c30, (BYTE *) &v->data.w[0], v->addr.l, ea->isize);
                 if (ea->isize == 2) {               // sign extension on .W
                     v->data.sl = v->data.sw[0];
                 }
             }
             return;
         case EA_IXL:
-            fetch30((BYTE *) & v->addr.w[1]);
-            if (System.bus != BUS_OK) return;
-            fetch30((BYTE *) & v->addr.w[0]);
-            if (System.bus != BUS_OK) return;
+            fetch30(c30, (BYTE *) & v->addr.w[1]);
+            if (c30->Cpu.bus != BUS_OK) return;
+            fetch30(c30, (BYTE *) & v->addr.w[0]);
+            if (c30->Cpu.bus != BUS_OK) return;
             if (read) {
-                get30((BYTE *) &v->data, v->addr.l, ea->isize);
+                get30(c30, (BYTE *) &v->data, v->addr.l, ea->isize);
                 if (ea->isize == 2) {               // sign extension on .W
                     v->data.sl = v->data.sw[0];
                 }
@@ -226,12 +226,12 @@ static inline __attribute__((always_inline)) void ea30_do(const int mode, const 
             return;
         case EA_IDP:                                        // indirect (d16,PC)
             v->addr.l = c->PC;
-            fetch30((BYTE *) & offset.w[0]);
-            if (System.bus != BUS_OK) return;
+            fetch30(c30, (BYTE *) & offset.w[0]);
+            if (c30->Cpu.bus != BUS_OK) return;
             v->addr.sl += offset.sw[0];                    // with sign extension
             if (read) {
                 c->fc ^= 3;                                   // in program space
-                get30((BYTE *) &v->data, v->addr.l, ea->isize);
+                get30(c30, (BYTE *) &v->data, v->addr.l, ea->isize);
                 c->fc ^= 3;                                   // back in data space
                 if (ea->isize == 2) {               // sign extension on .W
                     v->data.sl = v->data.sw[0];
@@ -240,8 +240,8 @@ static inline __attribute__((always_inline)) void ea30_do(const int mode, const 
             return;
         case EA_IDPX:                                        // indirect (d8, Xn.s, PC)
             v->addr.l = c->PC;
-            fetch30((BYTE *) &ext.w);
-            if (System.bus != BUS_OK) return;
+            fetch30(c30, (BYTE *) &ext.w);
+            if (c30->Cpu.bus != BUS_OK) return;
             if (ext.f) {    // new modes
 //                    c->desassOne = 1;
 //                    fprintf(stderr, "020 adressing mode at %08X\n", c->PC-2);
@@ -256,34 +256,34 @@ static inline __attribute__((always_inline)) void ea30_do(const int mode, const 
                     offset.sl <<= ext.sc;
                 }
                 if (ext.bdsz == 2) {                                // base displacement is disp
-                    fetch30((BYTE *) &disp.w[0]); disp.sl = disp.sw[0];
-                    if (System.bus != BUS_OK) return;
+                    fetch30(c30, (BYTE *) &disp.w[0]); disp.sl = disp.sw[0];
+                    if (c30->Cpu.bus != BUS_OK) return;
                 } else if (ext.bdsz == 3) {
-                    fetch30((BYTE *) &disp.w[1]);
-                    if (System.bus != BUS_OK) return;
-                    fetch30((BYTE *) &disp.w[0]);
-                    if (System.bus != BUS_OK) return;
+                    fetch30(c30, (BYTE *) &disp.w[1]);
+                    if (c30->Cpu.bus != BUS_OK) return;
+                    fetch30(c30, (BYTE *) &disp.w[0]);
+                    if (c30->Cpu.bus != BUS_OK) return;
                 }
                 v->addr.l += disp.l;
                 if (ext.ii == 0) {
                     v->addr.l += offset.l;
                 } else {
                     if ((ext.ii & 3) == 2) {
-                        fetch30((BYTE *) &outer.w[0]); outer.sl = outer.sw[0];
-                        if (System.bus != BUS_OK) return;
+                        fetch30(c30, (BYTE *) &outer.w[0]); outer.sl = outer.sw[0];
+                        if (c30->Cpu.bus != BUS_OK) return;
                     } else if ((ext.ii & 3) == 3) {
-                        fetch30((BYTE *) &outer.w[1]);
-                        if (System.bus != BUS_OK) return;
-                        fetch30((BYTE *) &outer.w[0]);
-                        if (System.bus != BUS_OK) return;
+                        fetch30(c30, (BYTE *) &outer.w[1]);
+                        if (c30->Cpu.bus != BUS_OK) return;
+                        fetch30(c30, (BYTE *) &outer.w[0]);
+                        if (c30->Cpu.bus != BUS_OK) return;
                     }
                     if (ext.ii & 4) {                           // postindexed
-                        get30((BYTE *) &v->addr.l, v->addr.l, 4);
+                        get30(c30, (BYTE *) &v->addr.l, v->addr.l, 4);
                         v->addr.l += offset.l;
                     } else {
-                        get30((BYTE *) &v->addr.l, v->addr.l + offset.l, 4);
+                        get30(c30, (BYTE *) &v->addr.l, v->addr.l + offset.l, 4);
                     }
-                    if (System.bus != BUS_OK) return;
+                    if (c30->Cpu.bus != BUS_OK) return;
                     v->addr.l += outer.l;
                 }
             } else {        // old plus scale
@@ -294,7 +294,7 @@ static inline __attribute__((always_inline)) void ea30_do(const int mode, const 
             }
             if (read) {
                 c->fc ^= 3;                                   // in program space
-                get30((BYTE *) &v->data, v->addr.l, ea->isize);
+                get30(c30, (BYTE *) &v->data, v->addr.l, ea->isize);
                 c->fc ^= 3;                                   // back in data space
                 if (ea->isize == 2) {               // sign extension on .W
                     v->data.sl = v->data.sw[0];
@@ -305,13 +305,13 @@ static inline __attribute__((always_inline)) void ea30_do(const int mode, const 
             v->addr.l = c->PC;
             if (read) { // no read for FPU
                 if (ea->isize == 4) {
-                    fetch30((BYTE *) &v->data.w[1]);
-                    if (System.bus != BUS_OK) return;
-                    fetch30((BYTE *) &v->data.w[0]);
-                    if (System.bus != BUS_OK) return;
+                    fetch30(c30, (BYTE *) &v->data.w[1]);
+                    if (c30->Cpu.bus != BUS_OK) return;
+                    fetch30(c30, (BYTE *) &v->data.w[0]);
+                    if (c30->Cpu.bus != BUS_OK) return;
                 } else {                                            // always get a word
-                    fetch30((BYTE *) &v->data.w[0]);
-                    if (System.bus != BUS_OK) return;
+                    fetch30(c30, (BYTE *) &v->data.w[0]);
+                    if (c30->Cpu.bus != BUS_OK) return;
                     v->data.sl = v->data.sw[0];                   // sign extension used for example by LINK.W / LINK.L
                 }
             }   // the inc of PC will be done at read (see FPU_read)
@@ -319,22 +319,22 @@ static inline __attribute__((always_inline)) void ea30_do(const int mode, const 
         case EA_BCC:
             v->addr.l = c->PC;
             if (v->data.b[0] == 0x00) {                            // word displacement
-                fetch30((BYTE *) &v->data.w[0]);
+                fetch30(c30, (BYTE *) &v->data.w[0]);
                 v->data.sl = (SWORD)(v->data.w[0]);
-                if (System.bus != BUS_OK) return ;
+                if (c30->Cpu.bus != BUS_OK) return ;
             } else if (v->data.b[0] == 0xFF) {                        // long displacement
                 // fprintf(stderr, "EA_BCC long seen\n");
-                fetch30((BYTE *) & v->data.w[1]);
-                if (System.bus != BUS_OK) return ;
-                fetch30((BYTE *) & v->data.w[0]);
-                if (System.bus != BUS_OK) return ;
+                fetch30(c30, (BYTE *) & v->data.w[1]);
+                if (c30->Cpu.bus != BUS_OK) return ;
+                fetch30(c30, (BYTE *) & v->data.w[0]);
+                if (c30->Cpu.bus != BUS_OK) return ;
             }
             v->addr.sl += v->data.sl;                             // with sign extension
             return;
         case EA_DBCC:
             v->addr.l = c->PC;
-            fetch30((BYTE *) & offset.w[0]);
-            if (System.bus != BUS_OK) return;
+            fetch30(c30, (BYTE *) & offset.w[0]);
+            if (c30->Cpu.bus != BUS_OK) return;
             v->addr.sl += offset.sw[0];                            // with sign extension
             return;
         case EA_CCR:
@@ -353,7 +353,7 @@ static inline __attribute__((always_inline)) void ea30_do(const int mode, const 
             return;
         case EA_PREG:
             if (read) {
-                Mmu30_ReadReg(ea, v);
+                Mmu30_ReadReg(c30, ea, v);
             } else {
                 // fprintf(stderr, "do a loose PREG without read ...\n");
             }
@@ -364,8 +364,8 @@ static inline __attribute__((always_inline)) void ea30_do(const int mode, const 
     }
 }
 
-static inline __attribute__((always_inline)) void ea30_write(const int mode, const EA *ea, EAV *v) {   // always in data space here
-    MC680x0 *const c = &System.Cpu;
+static inline __attribute__((always_inline)) void ea30_write(CPU30 *c30, const int mode, const EA *ea, EAV *v) {   // always in data space here
+    MC680x0 *const c = &c30->Cpu;
     switch (mode) {
         case EA_D:                                            // direct Dn
             if (ea->isize == 1) {
@@ -389,11 +389,11 @@ static inline __attribute__((always_inline)) void ea30_write(const int mode, con
             } else {
                 c->R[ea->reg].l += ea->isize;
             }
-            put30((BYTE *) (& c->result), v->addr.l, ea->isize);
+            put30(c30, (BYTE *) (& c->result), v->addr.l, ea->isize);
             return;
         case EA_IAD:                                        // indirect -(An)
             c->R[ea->reg].l = v->addr.l;
-            put30((BYTE *) (& c->result), v->addr.l, ea->isize);
+            put30(c30, (BYTE *) (& c->result), v->addr.l, ea->isize);
             return;
         case EA_IA:                                            // indirect (An)
         case EA_IDA:                                        // indirect (d16,An)
@@ -402,14 +402,14 @@ static inline __attribute__((always_inline)) void ea30_write(const int mode, con
         case EA_IXL:
         // case EA_IDP:                                        // indirect (d16,PC) is source, no write
         // case EA_IDPX:                                    // indirect (d8, Xn.s, PC) is source, no write
-            put30((BYTE *) (& c->result), v->addr.l, ea->isize);
+            put30(c30, (BYTE *) (& c->result), v->addr.l, ea->isize);
             return;
         case EA_CCR:
             c->SR.r[0] = c->result.b[0] & 0x1F;
             return;
         case EA_SR:
             c->SR.sr = c->result.w[0] & c->SRmask;
-            doSSP30();
+            doSSP30(c30);
             return;
         case EA_USP:                                        // always in super
             if (c->SSP > 0) {
@@ -420,12 +420,12 @@ static inline __attribute__((always_inline)) void ea30_write(const int mode, con
             }
             return;
         case EA_PREG:
-            Mmu30_WriteReg(ea);
+            Mmu30_WriteReg(c30, ea);
             // PMOVE to TC, SRP, CRP, TT0, TT1: the ATC is flushed unless FD (bit 8) = 1
-            if ((ea->reg != 4) && !(c->lastPop & 0x0100)) Mmu30_AtcFlushAll();
+            if ((ea->reg != 4) && !(c->lastPop & 0x0100)) Mmu30_AtcFlushAll(c30);
             break;
         default:
-            ea30_bad_write(ea);
+            ea30_bad_write(c30, ea);
             return;
     }
 }

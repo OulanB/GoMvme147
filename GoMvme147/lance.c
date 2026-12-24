@@ -16,6 +16,7 @@
 #include <string.h>
 
 #include "system.h"
+#include "snapshot.h"
 #include "net.h"
 
 #include <zlib.h>
@@ -93,8 +94,8 @@ static SDWORD net_poll_timer = 0;
 
 //
 // Deferred service (step 1).
-// Cpu30_RunFor() adds the cycles of each instruction to lance->acc and only calls
-// Lance_DoTimers() when acc reaches lance->budget, i.e. the nearest
+// s88: Io_Sync() / Io_Service() (io.c) add the elapsed cycles to lance->acc; Io_Service()
+// only calls Lance_DoTimers() when acc reaches lance->budget, i.e. the nearest
 // deadline: network poll, end of transmit, end of receive,
 // transmit ring poll.  Same behaviour as calling it on
 // every instruction, without the cost.
@@ -903,4 +904,9 @@ int Lance_Receive(const BYTE *frame, int len) {
     lance->timer_recv_result = result;
     lance_rebudget();                   // new deadline: end of receive
     return len;
+}
+
+// s94: snapshot (the rest of the state is in the AM7990 structure)
+void Lance_Snapshot(SNAP *s) {
+    Snapshot_Data(s, "LANCE", &net_poll_timer, sizeof(net_poll_timer));
 }

@@ -71,8 +71,8 @@
 #ifdef TRACE_MODE
 #define CONFIG_FILE_DEFAULT     "~/MVME/Ref/mvme147_netbsd.config"                          // configuration file loaded at start-up (MVME_CONFIG overrides it)
 #else
-#define CONFIG_FILE_DEFAULT     "~/MVME/mvme147_linux_net.config"                          // configuration file loaded at start-up
-// #define CONFIG_FILE_DEFAULT     "~/MVME/mvme147_netbsd_20GB.config"                          // configuration file loaded at start-up
+// #define CONFIG_FILE_DEFAULT     "~/MVME/mvme147_linux_net.config"                          // configuration file loaded at start-up
+#define CONFIG_FILE_DEFAULT     "~/MVME/mvme147_netbsd_20GBMP.config"                          // configuration file loaded at start-up
 // #define CONFIG_FILE_DEFAULT     "~/MVME/mvme147_OS9.config"                          // configuration file loaded at start-up
 #endif
 #define CONFIG_FILE_FALLBACK    "./mvme147.config"                                      // used if CONFIG_FILE_DEFAULT cannot be expanded

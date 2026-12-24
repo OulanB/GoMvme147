@@ -15,7 +15,8 @@
 //  - Debugger: SYMBOLS file, DUMP_CONSOLE file;
 //  - Linux (s82): kernel, initrd, command line, memory, boot at reset, boot now; hidden by
 //    default, opened from "Windows..." over the others;
-//  - Keyboard (s83): framebuffer paste rate (PASTE_RATE), paste in progress, Cancel; hidden by default;
+//  - Keyboard (s83): framebuffer paste rate (PASTE_RATE), paste in progress, Cancel; s85: guest layout
+//    (KEYMAP) and symbolic typing (KEY_INPUT); hidden by default;
 //  - Session: config file, Save / Save As / Load, RESET, ABORT, layout, status line.
 //  Settings are applied with the emulation paused (ui_apply) when leaving the UI or before
 //  a save. Marks: (R) applied by a reset (armed automatically), (S) at the next start.
@@ -88,7 +89,7 @@ static const UI_WIN ui_win[W_COUNT] = {
     [W_FIRMWARE] = { "Firmware",         "Firmware", {   5, 491, 470, 102 }, 0 },
     [W_DEBUGGER] = { "Debugger",         "Debugger", { 480, 491, 315, 102 }, 0 },
     [W_LINUX]    = { "Linux",            "Linux",    {  60, 150, 680, 172 }, 0, true },
-    [W_KEYBOARD] = { "Keyboard",         "Keyboard", {  80, 340, 420, 100 }, 0, true },
+    [W_KEYBOARD] = { "Keyboard",         "Keyboard", {  80, 340, 470, 150 }, 0, true },
 };
 
 static mu_Container *ui_cnt[W_COUNT];       // fetched at root level each frame
@@ -148,6 +149,8 @@ static void ui_fill(bool turbo) {
     ui.freq = System.freq;
     ui.turbo = turbo ? 1 : 0;
     ui.fpu882 = System.is68882 ? 1 : 0;
+    ui.ncpu = System.ncpu > 1 ? System.ncpu : 1;
+    ui.smpThreads = System.smpThreads;
     ui.baud = (int)System.serial_baud;
     for (int i = 0; i < 4; i++) {
         ui.term[i].isSDL = ui_terms[i]->isSDL;
@@ -165,6 +168,8 @@ static void ui_fill(bool turbo) {
     snprintf(ui.symFile, sizeof(ui.symFile), "%s", System.symFile);
     snprintf(ui.dumpFile, sizeof(ui.dumpFile), "%s", System.dumpConsole);
     ui.pasteRate = (int)System.pasteRate;
+    ui.keymap = System.keymap;
+    ui.keySymbolic = System.keySymbolic ? 1 : 0;
     ui.linuxBoot = System.linuxBoot ? 1 : 0;
     ui.linuxBootNow = false;
     ui.linuxMemMax = (int)System.linuxMemMax;
@@ -215,6 +220,13 @@ static void ui_apply(void) {
     }
 #endif
     bool restart = ui.reset;
+#ifndef TRACE_MODE
+    System.smpThreads = ui.smpThreads != 0;                 // s98: from the next slice, no reset
+    if (ui.ncpu != (System.ncpu > 1 ? System.ncpu : 1)) {   // s96: controller and secondaries, reset required
+        System.ncpu = ui.ncpu;
+        restart = true;
+    }
+#endif
     if ((ui.ramIN != System.size_ramIN) || (ui.ramL != System.size_ramVMEL)) {
         System.size_ramIN = ui.ramIN;
         System.size_ramVMEL = ui.ramL;
@@ -269,6 +281,8 @@ static void ui_apply(void) {
         Terminal_SetDump(&System.TermA, System.dumpConsole);
     }
     System.pasteRate = (DWORD)ui.pasteRate;         // keyboard: used by the next paste pass
+    System.keymap = ui.keymap;                      // s85: paste and symbolic typing
+    System.keySymbolic = (ui.keySymbolic != 0);
     System.linuxBoot = (ui.linuxBoot != 0);         // Linux loader: used at the next reset
     System.linuxMemMax = (DWORD)ui.linuxMemMax;
     snprintf(System.linuxKernel, sizeof(System.linuxKernel), "%s", ui.linuxKernel);
@@ -499,7 +513,7 @@ static void board_window(mu_Context *ctx) {
     mu_pop_id(ctx);
 
     mu_push_id(ctx, "fb", 2);
-    mu_layout_row(ctx, 3, (int[]) { 150, 60, -1 }, 0);
+    mu_layout_row(ctx, 5, (int[]) { 140, 60, 30, 58, -1 }, 0);
     mu_label(ctx, ui.fbText);
     if (mu_button(ctx, "change")) { mu_open_popup(ctx, "Display"); }
     if (mu_begin_popup(ctx, "Display")) {
@@ -518,8 +532,25 @@ static void board_window(mu_Context *ctx) {
     }
     bool memChanged = (ui.ramIN != System.size_ramIN) || (ui.ramL != System.size_ramVMEL) ||
                       (ui.fpu882 != (System.is68882 != 0)) || (ui.fbW != System.fbWidth) ||
-                      (ui.fbH != System.fbHeight) || (ui.fbD != System.fbDepth);
-    mu_label(ctx, memChanged ? "(R) reset on exit" : "(R)");
+                      (ui.fbH != System.fbHeight) || (ui.fbD != System.fbDepth) ||
+                      (ui.ncpu != (System.ncpu > 1 ? System.ncpu : 1));
+    mu_label(ctx, memChanged ? "(R)!" : "(R)");     // !: reset on exit
+    mu_pop_id(ctx);
+    mu_push_id(ctx, "ncpu", 4);                     // s96: number of CPUs (SMP controller above 1)
+    static const int cpus[] = { 1, 2, 3, 4, 8, 16 };
+    snprintf(buf, sizeof(buf), "CPUs %d", ui.ncpu);
+    mu_label(ctx, buf);
+    if (mu_button(ctx, "change")) { mu_open_popup(ctx, "CpuT"); }
+    if (mu_begin_popup(ctx, "CpuT")) {
+        mu_Container *pop = mu_get_current_container(ctx);
+        mu_layout_row(ctx, 1, (int[]) { 60 }, 24);
+        for (int k = 0; k < (int)(sizeof(cpus) / sizeof(cpus[0])); k++) {
+            snprintf(buf, sizeof(buf), "%2d", cpus[k]);
+            if (mu_button(ctx, buf)) { ui.ncpu = cpus[k]; close_popup(pop); }
+        }
+        mu_end_popup(ctx);
+    }
+    mu_checkbox(ctx, "threads", &ui.smpThreads);    // s98: one host thread per CPU (no effect with 1 CPU)
     mu_pop_id(ctx);
     win_end(ctx, W_BOARD);
 }
@@ -582,6 +613,7 @@ static void scsi_window(mu_Context *ctx) {
         }
         int live = Scsi_DeviceType(lun);
         bool pending = (ui.lun[lun] != live);
+        const char *snap = Scsi_SnapshotFile(lun);  // s94b: private copy, neither the image nor the snapshot is written
         if (pending)
             snprintf(buf, sizeof(buf), "%s (S)", lun_type[ui.lun[lun] & 3]);
         else
@@ -591,11 +623,14 @@ static void scsi_window(mu_Context *ctx) {
             System_Pause();
             bool ok = !pending && (live == 1) && Scsi_SaveDevice(lun);
             System_Resume();
-            snprintf(ui.status, sizeof(ui.status), "lun %d : %s", lun, ok ? "image saved" : "nothing saved (hard disk only)");
+            snprintf(ui.status, sizeof(ui.status), "lun %d : %s", lun, ok ? "image saved" :
+                     snap ? "snapshot disk, not saved (debugger: snap save name)" : "nothing saved (hard disk only)");
         }
         if (mu_button(ctx, "Load")) { OpenDialogLoad(lun); }
         int kind = ui.lun[lun] & 3;                 // disk / CD-ROM: RAM copy or mmap (SCSIMODE)
-        if ((kind == 1) || (kind == 2)) {
+        if (snap && !pending) {
+            mu_label(ctx, "private");
+        } else if ((kind == 1) || (kind == 2)) {
             bool cur = Scsi_DeviceMmap(lun);
             bool loaded = !pending && Scsi_PathPtr(lun, true)[0];
             mu_checkbox(ctx, (loaded && ((ui.mmap[lun] != 0) != cur)) ? "mmap (S)" : "mmap", &ui.mmap[lun]);
@@ -604,7 +639,12 @@ static void scsi_window(mu_Context *ctx) {
         }
         if (pending)
             snprintf(buf, sizeof(buf), "(S) %s now, %s at next start", lun_type[live & 3], lun_type[ui.lun[lun] & 3]);
-        mu_label(ctx, pending ? (System.scsiNextPath[lun][0] ? System.scsiNextPath[lun] : buf)
+        if (snap && !pending) {                     // .../name/diskN.img: name of the snapshot
+            const char *end = strrchr(snap, '/'), *p = end;
+            while (p && p > snap && p[-1] != '/') p--;
+            snprintf(buf, sizeof(buf), "snapshot %.*s: changes lost at exit", end ? (int)((end - p) > 30 ? 30 : (end - p)) : 0, end ? p : "");
+        }
+        mu_label(ctx, (snap && !pending) ? buf : pending ? (System.scsiNextPath[lun][0] ? System.scsiNextPath[lun] : buf)
                               : Scsi_PathPtr(lun, true));
         mu_pop_id(ctx);
     }
@@ -763,7 +803,10 @@ static void keyboard_window(mu_Context *ctx) {
     if (ui.pasteRate == 0) snprintf(buf, sizeof(buf), "Paste rate: unlimited");
     else snprintf(buf, sizeof(buf), "Paste rate: %d characters/s", ui.pasteRate);
     mu_label(ctx, buf);
-    if (mu_button(ctx, "change")) { mu_open_popup(ctx, "PasteRateT"); }
+    mu_push_id(ctx, "rate", 4);                     // two "change" buttons: distinct ids;
+    int openRate = mu_button(ctx, "change");        // the popup is opened outside the pushed id
+    mu_pop_id(ctx);                                 // (mu_open_popup hashes the id stack too)
+    if (openRate) mu_open_popup(ctx, "PasteRateT");
     if (mu_begin_popup(ctx, "PasteRateT")) {
         mu_Container *pop = mu_get_current_container(ctx);
         mu_layout_row(ctx, 1, (int[]) { 120 }, 24);
@@ -774,6 +817,28 @@ static void keyboard_window(mu_Context *ctx) {
         }
         mu_end_popup(ctx);
     }
+    snprintf(buf, sizeof(buf), "Guest keyboard layout: %s", Fb_KeymapName(ui.keymap));
+    mu_label(ctx, buf);
+    mu_push_id(ctx, "kmap", 4);
+    int openMap = mu_button(ctx, "change");
+    mu_pop_id(ctx);
+    if (openMap) mu_open_popup(ctx, "KeymapT");
+    if (mu_begin_popup(ctx, "KeymapT")) {
+        static const char *help[FB_KEYMAP_COUNT] = {
+            "host  (same as the host)", "us    (US, PC)", "us-mac (US, Mac)",
+            "fr    (AZERTY, PC)", "fr-mac (AZERTY, Mac)"
+        };
+        mu_Container *pop = mu_get_current_container(ctx);
+        mu_layout_row(ctx, 1, (int[]) { 170 }, 24);
+        for (int k = 0; k < FB_KEYMAP_COUNT; k++) {
+            mu_push_id(ctx, &k, sizeof(k));
+            if (mu_button(ctx, help[k])) { ui.keymap = k; close_popup(pop); }
+            mu_pop_id(ctx);
+        }
+        mu_end_popup(ctx);
+    }
+    mu_checkbox(ctx, "Symbolic typing (host characters)", &ui.keySymbolic);
+    mu_label(ctx, (ui.keySymbolic && ui.keymap == 0) ? "(needs a guest layout)" : "");
     int done, total;
     if (Fb_PasteStatus(&done, &total)) {
         snprintf(buf, sizeof(buf), "Paste: %d / %d bytes (%d %%)", done, total,

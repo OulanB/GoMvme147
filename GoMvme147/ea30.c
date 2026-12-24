@@ -14,15 +14,15 @@
 
 static char __buf[512] __attribute__((unused));   // disassembly for messages
 
-void doEa30(const EA *ea, EAV *v, bool inc, bool read) {     // code : ea30.h
-    ea30_do(ea->imode, ea, v, inc, read);
+void doEa30(CPU30 *c30, const EA *ea, EAV *v, bool inc, bool read) {     // code : ea30.h
+    ea30_do(c30, ea->imode, ea, v, inc, read);
 }
     
-void writeEa30(const EA *ea, EAV *v) {             // always in data space here (code : ea30.h)
-    ea30_write(ea->imode, ea, v);
+void writeEa30(CPU30 *c30, const EA *ea, EAV *v) {             // always in data space here (code : ea30.h)
+    ea30_write(c30, ea->imode, ea, v);
 }
 
-void ea30_bad_write(const EA *ea) {
+void ea30_bad_write(CPU30 *c30, const EA *ea) {
     Cpu30_Disassemble(cpu->savedPC, cpu->fc, __buf, true);
     fprintf(stderr, "%06X(%04X) %s\n", cpu->savedPC, cpu->vector << 2, __buf);
 

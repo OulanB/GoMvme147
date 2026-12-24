@@ -15,7 +15,7 @@
 #include "system.h"
 #include "cpu30_ops.h"
 
-#define cpu (&System.Cpu)
+#define cpu (&c30->Cpu)
 
 OP __ops[65536];                 // ope for 680x0 (one cache line per opcode)
 

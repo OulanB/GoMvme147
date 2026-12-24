@@ -76,16 +76,16 @@
 // #define DEBUG_020
 // #define DEBUG_SSW
 
-#define cpu (&System.Cpu)          // constant address: no pointer to reload after each call
+#define cpu (&c30->Cpu)          // s93: c30, instance received by every function of the core
 
 #define DEC4SP { cpu->R[15].l -= 4; }
 #define DEC2SP { cpu->R[15].l -= 2; }
 #define INC4SP { cpu->R[15].l += 4; }
 #define INC2SP { cpu->R[15].l += 2; }
-#define PUSHW(data) putData((BYTE *)(&data), cpu->R[15].l, 2)
-#define PUSHL(data) putData((BYTE *)(&data), cpu->R[15].l, 4)
-#define POPW(data) getData((BYTE *)(&data), cpu->R[15].l, 2)
-#define POPL(data) getData((BYTE *)(&data), cpu->R[15].l, 4)
+#define PUSHW(data) putData(c30, (BYTE *)(&data), cpu->R[15].l, 2)
+#define PUSHL(data) putData(c30, (BYTE *)(&data), cpu->R[15].l, 4)
+#define POPW(data) getData(c30, (BYTE *)(&data), cpu->R[15].l, 2)
+#define POPL(data) getData(c30, (BYTE *)(&data), cpu->R[15].l, 4)
 
 #define SB ((cpu->s.data.sb[0] < 0) ? 1 : 0)
 #define SW ((cpu->s.data.sw[0] < 0) ? 1 : 0)
@@ -123,7 +123,7 @@ typedef void (*_q_read_ea) (const EA *ea, EAV *v);
 typedef DWORD (*_q_fetch_ea) (const EA *ea, EAV *v);
 
 // MOVEQ
-void _QOP_moveq(const OP *op) {
+void _QOP_moveq(CPU30 *c30, const OP *op) {
     (void)op;
     BYTE reg = (cpu->lastOp >> 9) & 0x07;
     cpu->R[reg].sl = (SBYTE)(cpu->lastOp & 0xFF);
@@ -258,7 +258,7 @@ static const DWORD _shift_32_table[65] = {
 // R15 = A7; R16 = USP; R17 = ISP; R18 = MSP/SSP
 // used for debug mode to synchronize regs
 //
-void Cpu30_UpdateSSP(void) {
+void Cpu30_UpdateSSP(CPU30 *c30) {
     if (cpu->SR.S) {
         if (cpu->SR.M) {                   // MSP active
             cpu->R[18].l = cpu->R[15].l;      // update MSP
@@ -271,79 +271,79 @@ void Cpu30_UpdateSSP(void) {
 }
 
 // TRAPCC
-void _OP_trapcc0(const OP *ope) {      // T
+void _OP_trapcc0(CPU30 *c30, const OP *ope) {      // T
     cpu->vector = 7;
 }
-void _OP_trapcc1(const OP *ope) {      // F
+void _OP_trapcc1(CPU30 *c30, const OP *ope) {      // F
     // nothing ;)
 }
-void _OP_trapcc2(const OP *ope) {      // HI
+void _OP_trapcc2(CPU30 *c30, const OP *ope) {      // HI
     if (!cpu->SR.C && !cpu->SR.Z)
         cpu->vector = 7;
 }
-void _OP_trapcc3(const OP *ope) {      // LS
+void _OP_trapcc3(CPU30 *c30, const OP *ope) {      // LS
     if (cpu->SR.C || cpu->SR.Z)
         cpu->vector = 7;
 }
-void _OP_trapcc4(const OP *ope) {      // CC
+void _OP_trapcc4(CPU30 *c30, const OP *ope) {      // CC
     if (!cpu->SR.C)
         cpu->vector = 7;
 }
-void _OP_trapcc5(const OP *ope) {      // CS
+void _OP_trapcc5(CPU30 *c30, const OP *ope) {      // CS
     if (cpu->SR.C)
         cpu->vector = 7;
 }
-void _OP_trapcc6(const OP *ope) {      // NE
+void _OP_trapcc6(CPU30 *c30, const OP *ope) {      // NE
     if (!cpu->SR.Z)
         cpu->vector = 7;
 }
-void _OP_trapcc7(const OP *ope) {      // EQ
+void _OP_trapcc7(CPU30 *c30, const OP *ope) {      // EQ
     if (cpu->SR.Z)
         cpu->vector = 7;
 }
-void _OP_trapcc8(const OP *ope) {      // VC
+void _OP_trapcc8(CPU30 *c30, const OP *ope) {      // VC
     if (!cpu->SR.V)
         cpu->vector = 7;
 }
-void _OP_trapcc9(const OP *ope) {      // VS
+void _OP_trapcc9(CPU30 *c30, const OP *ope) {      // VS
     if (cpu->SR.V)
         cpu->vector = 7;
 }
-void _OP_trapccA(const OP *ope) {      // PL
+void _OP_trapccA(CPU30 *c30, const OP *ope) {      // PL
     if (!cpu->SR.N)
         cpu->vector = 7;
 }
-void _OP_trapccB(const OP *ope) {      // MI
+void _OP_trapccB(CPU30 *c30, const OP *ope) {      // MI
     if (cpu->SR.N)
         cpu->vector = 7;
 }
-void _OP_trapccC(const OP *ope) {      // GE
+void _OP_trapccC(CPU30 *c30, const OP *ope) {      // GE
     if ((cpu->SR.N && cpu->SR.V) || (!cpu->SR.N && !cpu->SR.V))
         cpu->vector = 7;
 }
-void _OP_trapccD(const OP *ope) {      // LT
+void _OP_trapccD(CPU30 *c30, const OP *ope) {      // LT
     if ((cpu->SR.N && !cpu->SR.V) || (!cpu->SR.N && cpu->SR.V))
         cpu->vector = 7;
 }
-void _OP_trapccE(const OP *ope) {      // GT
+void _OP_trapccE(CPU30 *c30, const OP *ope) {      // GT
     if ((cpu->SR.N && cpu->SR.V && !cpu->SR.Z) || (!cpu->SR.N && !cpu->SR.V && !cpu->SR.Z))
         cpu->vector = 7;
 }
-void _OP_trapccF(const OP *ope) {      // LE
+void _OP_trapccF(CPU30 *c30, const OP *ope) {      // LE
     if ((cpu->SR.N && !cpu->SR.V) || (!cpu->SR.N && cpu->SR.V) || cpu->SR.Z)
         cpu->vector = 7;
 }
 
 // PACK
-void _OP_pack(const OP *ope) {
-    fetchOp((BYTE *)(&cpu->result.w[1])); if (System.bus != BUS_OK) return;
+void _OP_pack(CPU30 *c30, const OP *ope) {
+    fetchOp(c30, (BYTE *)(&cpu->result.w[1])); if (cpu->bus != BUS_OK) return;
     cpu->result.w[1] += cpu->s.data.w[0];
     cpu->result.b[0] = (cpu->result.w[1] & 0x0F) | ((cpu->result.w[1] >> 4) & 0xF0);
     fprintf(stderr, "PACK\n");
 }
 // UNPK
-void _OP_unpk(const OP *ope) {
-    fetchOp((BYTE *)(&cpu->result.w[0])); if (System.bus != BUS_OK) return;
+void _OP_unpk(CPU30 *c30, const OP *ope) {
+    fetchOp(c30, (BYTE *)(&cpu->result.w[0])); if (cpu->bus != BUS_OK) return;
     cpu->result.w[0] += (cpu->s.data.b[0] & 0x0F) | ((cpu->s.data.b[0] & 0xF0) << 4);
     fprintf(stderr, "UNPK\n");
 }
@@ -352,15 +352,15 @@ void _OP_unpk(const OP *ope) {
 // Z: Rn equal to a bound; C: Rn outside [lower, upper], computed modulo 2^n ((Rn - lower) > (upper - lower) unsigned),
 // which holds for signed as well as unsigned bounds. N and V undefined (unchanged).
 // CHK2 (bit 11 of the extension word): CHK exception (vector 6) if C.
-void _OP_cmp2(const OP *ope) {
+void _OP_cmp2(CPU30 *c30, const OP *ope) {
     WORD ext = cpu->s.data.w[0];
     BYTE reg = (ext >> 12) & 15;
     BYTE size = ope->ead.isize;
     DWORD lo, hi, val, mask;
     MEM up;
     up.l = 0;
-    getData(up.b, cpu->d.addr.l + size, size);             // upper bound
-    if (System.bus != BUS_OK) return;
+    getData(c30, up.b, cpu->d.addr.l + size, size);             // upper bound
+    if (cpu->bus != BUS_OK) return;
     switch (size) {
         case 1:
             lo = cpu->d.data.b[0]; hi = up.b[0];
@@ -389,10 +389,47 @@ void _OP_cmp2(const OP *ope) {
 }
 // CALLM        68020 only
 // RTM          68020 only
+#ifdef CPU30_MT
+// s98: CAS with one host thread per CPU. The operand read before by the generic path is read again
+// here, compared with Dc and replaced by Du in one atomic operation of the host. Result: true if it
+// was equal (and is written); the operand is in cpu->d.data, for the flags and for Dc.
+// Guests use operands aligned on 2 bytes only: compare and swap of the 8 aligned bytes around them.
+// Across 8 bytes, or not in RAM: the other CPUs are stopped meanwhile.
+static bool cas_mt(CPU30 *c30, DWORD la, int n, BYTE dc, BYTE du) {
+    BYTE *h = Mem30_RmwPtr(c30, la, (BYTE)n);
+    BYTE want[4], old[4];
+    if (h) {
+        const unsigned k = (unsigned)((uintptr_t)h & 7);
+        uint64_t *q = (uint64_t *)(h - k), o = __atomic_load_n(q, __ATOMIC_ACQUIRE);
+        bool done = false;
+        for (int b = 0; b < n; b++) want[b] = cpu->R[dc].b[n - 1 - b];      // order of the guest
+        for (;;) {
+            uint64_t v = o;
+            memcpy(old, (BYTE *)&o + k, (size_t)n);
+            if (memcmp(old, want, (size_t)n)) break;
+            for (int b = 0; b < n; b++) ((BYTE *)&v)[k + (unsigned)b] = cpu->R[du].b[n - 1 - b];
+            if (__atomic_compare_exchange_n(q, &o, v, false, __ATOMIC_SEQ_CST, __ATOMIC_ACQUIRE)) { done = true; break; }
+        }
+        for (int b = 0; b < n; b++) cpu->d.data.b[n - 1 - b] = old[b];
+        return done;
+    }
+    const int me = Smp_Index(c30);
+    Smp_ExclusiveBegin(me);
+    getData(c30, cpu->d.data.b, la, (BYTE)n);
+    bool equal = cpu->bus == BUS_OK && memcmp(cpu->d.data.b, cpu->R[dc].b, (size_t)n) == 0;
+    if (equal) putData(c30, cpu->R[du].b, la, (BYTE)n);
+    Smp_ExclusiveEnd(me);
+    return equal;
+}
+#endif
 // CAS          68020++
-void _OP_cas(const OP *ope) {
+void _OP_cas(CPU30 *c30, const OP *ope) {
     BYTE dc = cpu->s.data.b[0] & 7;
     BYTE du = (BYTE)((cpu->s.data.w[0] >> 6) & 7);
+#ifdef CPU30_MT
+    const bool done = cas_mt(c30, cpu->d.addr.l, ope->ead.isize == 1 ? 1 : ope->ead.isize == 2 ? 2 : 4, dc, du);
+    if (cpu->bus != BUS_OK) return;
+#endif
     switch (ope->ead.isize) {
         case 1:
             cpu->s.data.b[0] = cpu->R[dc].b[0];
@@ -446,21 +483,93 @@ void _OP_cas(const OP *ope) {
             }
             break;
     }
+#ifdef CPU30_MT
+    if (done) {                                 // already written (equal)
+        cpu->wead = false;
+        if (ope->ead.imode == EA_IAI)           // correct (An)+
+            cpu->R[ope->ead.reg].l += (ope->ead.isize == 1) ? ((ope->ead.reg == 15) ? 2 : 1) : (ope->ead.isize == 2) ? 2 : 4;
+    }
+#endif
 //    fprintf(stderr, "CAS\n");
 }
 // CAS 2
-void _OP_cas2(const OP *ope) {
-    fprintf(stderr, "CAS2\n");
+// s95: written (it did nothing before). Extension words: Rn1 (15-12), Du1 (8-6), Dc1 (2-0) in the
+// first one, the same for operand 2 in the second one. Both operands equal to Dc1 / Dc2: Du1 and
+// Du2 are written; otherwise the operands are loaded in Dc1 and Dc2 (operand 1 wins if they are
+// the same register). Condition codes: those of the comparison that decided.
+#ifdef CPU30_MT
+static void do_cas2(CPU30 *c30, const OP *ope);
+void _OP_cas2(CPU30 *c30, const OP *ope) {      // s98: the other CPUs are stopped between two instructions
+    const int me = Smp_Index(c30);
+    Smp_ExclusiveBegin(me);
+    do_cas2(c30, ope);
+    Smp_ExclusiveEnd(me);
+}
+static void do_cas2(CPU30 *c30, const OP *ope) {
+#else
+void _OP_cas2(CPU30 *c30, const OP *ope) {
+#endif
+    const BYTE  size = ope->ead.isize;                      // 2 or 4
+    const WORD  e1 = cpu->s.data.w[1], e2 = cpu->s.data.w[0];
+    const DWORD a1 = cpu->R[e1 >> 12].l, a2 = cpu->R[e2 >> 12].l;
+    MEM m1, m2;
+    m1.l = m2.l = 0;
+    cpu->dcycles += 20;
+    getData(c30, m1.b, a1, size);
+    if (cpu->bus != BUS_OK) return;
+    getData(c30, m2.b, a2, size);
+    if (cpu->bus != BUS_OK) return;
+    for (int i = 0; i < 2; i++) {
+        cpu->s.data.l = cpu->R[(i ? e2 : e1) & 7].l;        // Dc
+        cpu->d.data.l = i ? m2.l : m1.l;
+        if (size == 4) {
+            cpu->result.l = cpu->d.data.l - cpu->s.data.l;
+            cpu->SR.C = ((SL && !DL) || (RL && !DL) || (SL && RL)) ? 1 : 0;
+            cpu->SR.V = ((!SL && DL && !RL) || (SL && !DL && RL)) ? 1 : 0;
+            cpu->SR.Z = RZL;
+            cpu->SR.N = RL;
+        } else {
+            cpu->result.w[0] = cpu->d.data.w[0] - cpu->s.data.w[0];
+            cpu->SR.C = ((SW && !DW) || (RW && !DW) || (SW && RW)) ? 1 : 0;
+            cpu->SR.V = ((!SW && DW && !RW) || (SW && !DW && RW)) ? 1 : 0;
+            cpu->SR.Z = RZW;
+            cpu->SR.N = RW;
+        }
+        if (!cpu->SR.Z) break;
+    }
+    if (cpu->SR.Z) {
+        MEM u1, u2;
+        u1.l = cpu->R[(e1 >> 6) & 7].l;
+        u2.l = cpu->R[(e2 >> 6) & 7].l;
+        putData(c30, u1.b, a1, size);
+        if (cpu->bus != BUS_OK) return;
+        putData(c30, u2.b, a2, size);
+        if (cpu->bus != BUS_OK) {
+            // fault on operand 2: the instruction will be started again, operand 1 must be as before
+            const BUS_STATE bus = cpu->bus;
+            const DWORD     lastMEM = cpu->lastMEM;
+            const BYTE      lastRW = cpu->lastRW;
+            const WORD      ssw = cpu->ssw;
+            putData(c30, m1.b, a1, size);
+            cpu->bus = bus; cpu->lastMEM = lastMEM; cpu->lastRW = lastRW; cpu->ssw = ssw;
+        }
+    } else if (size == 4) {
+        cpu->R[e2 & 7].l = m2.l;
+        cpu->R[e1 & 7].l = m1.l;
+    } else {
+        cpu->R[e2 & 7].w[0] = m2.w[0];
+        cpu->R[e1 & 7].w[0] = m1.w[0];
+    }
 }
 
 // BFTST Dn {offset:width}
-void _OP_bftstD(const OP *ope) {
+void _OP_bftstD(CPU30 *c30, const OP *ope) {
 #ifdef DEBUG_BF
-    System.Cpu.desassOne = 1;
+    c30->Cpu.desassOne = 1;
 #endif
 #ifdef DEBUG_BFDO
     if (cpu->s.data.w[0] & 0x0800)
-        System.Cpu.desassOne = 1;
+        c30->Cpu.desassOne = 1;
 #endif
     BF field;
     DWORD width = cpu->s.data.w[0] & 0x1F;
@@ -477,13 +586,13 @@ void _OP_bftstD(const OP *ope) {
     cpu->SR.N = (field.b[7] & 0x80) ? 1 : 0;
 }
 // BFTST Ea {offset:width}
-void _OP_bftst(const OP *ope) {
+void _OP_bftst(CPU30 *c30, const OP *ope) {
 #ifdef DEBUG_BF
-    System.Cpu.desassOne = 1;
+    c30->Cpu.desassOne = 1;
 #endif
 #ifdef DEBUG_BFDO
     if (cpu->s.data.w[0] & 0x0800)
-        System.Cpu.desassOne = 1;
+        c30->Cpu.desassOne = 1;
 #endif
     MEM addr;
     BF mask; mask.bf = 0;
@@ -498,21 +607,21 @@ void _OP_bftst(const OP *ope) {
     mask.l[1] = __bf[width];
     mask.bf >>= offset;                             // mask in place
     width = (offset + width + 7) >> 3;              // bytes to read
-    getData(&data.b[8-width], addr.l, width);
-    if (System.bus != BUS_OK) return;
+    getData(c30, &data.b[8-width], addr.l, width);
+    if (cpu->bus != BUS_OK) return;
     cpu->SR.V = 0;
     cpu->SR.C = 0;
     cpu->SR.Z = ((data.bf & mask.bf) == 0) ? 1 : 0;
     cpu->SR.N = ((data.b[7] & __nf[offset]) != 0) ? 1 : 0;
 }
 // BFCLR Dn {offset:width}
-void _OP_bfclrD(const OP *ope) {
+void _OP_bfclrD(CPU30 *c30, const OP *ope) {
 #ifdef DEBUG_BFCL
-    System.Cpu.desassOne = 1;
+    c30->Cpu.desassOne = 1;
 #endif
 #ifdef DEBUG_BFDO
     if (cpu->s.data.w[0] & 0x0800)
-        System.Cpu.desassOne = 1;
+        c30->Cpu.desassOne = 1;
 #endif
     BF field;
     DWORD width = cpu->s.data.w[0] & 0x1F;
@@ -533,13 +642,13 @@ void _OP_bfclrD(const OP *ope) {
     cpu->R[ope->ead.reg].l &= ~field.l[0];          // do the clear
 }
 // BFCLR Ea {offset:width}
-void _OP_bfclr(const OP *ope) {
+void _OP_bfclr(CPU30 *c30, const OP *ope) {
 #ifdef DEBUG_BFCL
-    System.Cpu.desassOne = 1;
+    c30->Cpu.desassOne = 1;
 #endif
 #ifdef DEBUG_BFDO
     if (cpu->s.data.w[0] & 0x0800)
-        System.Cpu.desassOne = 1;
+        c30->Cpu.desassOne = 1;
 #endif
     MEM addr;
     BF mask; mask.bf = 0;
@@ -554,24 +663,24 @@ void _OP_bfclr(const OP *ope) {
     mask.l[1] = __bf[width];
     mask.bf >>= offset;                             // mask in place
     width = (offset + width + 7) >> 3;              // bytes to read
-    getData(&data.b[8-width], addr.l, width);
-    if (System.bus != BUS_OK) return;
+    getData(c30, &data.b[8-width], addr.l, width);
+    if (cpu->bus != BUS_OK) return;
     cpu->SR.V = 0;
     cpu->SR.C = 0;
     cpu->SR.Z = ((data.bf & mask.bf) == 0) ? 1 : 0;
     cpu->SR.N = ((data.b[7] & __nf[offset]) != 0) ? 1 : 0;
 // tst done
     data.bf &= ~mask.bf;                            // do the clear
-    putData(&data.b[8-width], addr.l, width);
+    putData(c30, &data.b[8-width], addr.l, width);
 }
 // BFSET Dn {offset:width}
-void _OP_bfsetD(const OP *ope) {
+void _OP_bfsetD(CPU30 *c30, const OP *ope) {
 #ifdef DEBUG_BFCL
-    System.Cpu.desassOne = 1;
+    c30->Cpu.desassOne = 1;
 #endif
 #ifdef DEBUG_BFDO
     if (cpu->s.data.w[0] & 0x0800)
-        System.Cpu.desassOne = 1;
+        c30->Cpu.desassOne = 1;
 #endif
     BF field;
     DWORD width = cpu->s.data.w[0] & 0x1F;
@@ -592,13 +701,13 @@ void _OP_bfsetD(const OP *ope) {
     cpu->R[ope->ead.reg].l |= field.l[0];           // do the set
 }
 // BFSET Ea {offset:width}
-void _OP_bfset(const OP *ope) {
+void _OP_bfset(CPU30 *c30, const OP *ope) {
 #ifdef DEBUG_BFCL
-    System.Cpu.desassOne = 1;
+    c30->Cpu.desassOne = 1;
 #endif
 #ifdef DEBUG_BFDO
     if (cpu->s.data.w[0] & 0x0800)
-        System.Cpu.desassOne = 1;
+        c30->Cpu.desassOne = 1;
 #endif
     MEM addr;
     BF mask; mask.bf = 0;
@@ -613,24 +722,24 @@ void _OP_bfset(const OP *ope) {
     mask.l[1] = __bf[width];
     mask.bf >>= offset;                             // mask in place
     width = (offset + width + 7) >> 3;              // bytes to read
-    getData(&data.b[8-width], addr.l, width);
-    if (System.bus != BUS_OK) return;
+    getData(c30, &data.b[8-width], addr.l, width);
+    if (cpu->bus != BUS_OK) return;
     cpu->SR.V = 0;
     cpu->SR.C = 0;
     cpu->SR.Z = ((data.bf & mask.bf) == 0) ? 1 : 0;
     cpu->SR.N = ((data.b[7] & __nf[offset]) != 0) ? 1 : 0;
     // tst done
     data.bf |= mask.bf;                            // do the set
-    putData(&data.b[8-width], addr.l, width);
+    putData(c30, &data.b[8-width], addr.l, width);
 }
 // BFCHG Dn {offset:width}
-void _OP_bfchgD(const OP *ope) {
+void _OP_bfchgD(CPU30 *c30, const OP *ope) {
 #ifdef DEBUG_BF
-    System.Cpu.desassOne = 1;
+    c30->Cpu.desassOne = 1;
 #endif
 #ifdef DEBUG_BFDO
     if (cpu->s.data.w[0] & 0x0800)
-        System.Cpu.desassOne = 1;
+        c30->Cpu.desassOne = 1;
 #endif
     BF field;
     DWORD width = cpu->s.data.w[0] & 0x1F;
@@ -651,13 +760,13 @@ void _OP_bfchgD(const OP *ope) {
     cpu->R[ope->ead.reg].l ^= field.l[0];           // do the chg
 }
 // BFCHG Ea {offset:width}
-void _OP_bfchg(const OP *ope) {
+void _OP_bfchg(CPU30 *c30, const OP *ope) {
 #ifdef DEBUG_BF
-    System.Cpu.desassOne = 1;
+    c30->Cpu.desassOne = 1;
 #endif
 #ifdef DEBUG_BFDO
     if (cpu->s.data.w[0] & 0x0800)
-        System.Cpu.desassOne = 1;
+        c30->Cpu.desassOne = 1;
 #endif
     MEM addr;
     BF mask; mask.bf = 0;;
@@ -672,24 +781,24 @@ void _OP_bfchg(const OP *ope) {
     mask.l[1] = __bf[width];
     mask.bf >>= offset;                             // mask in place
     width = (offset + width + 7) >> 3;              // bytes to read
-    getData(&data.b[8-width], addr.l, width);
-    if (System.bus != BUS_OK) return;
+    getData(c30, &data.b[8-width], addr.l, width);
+    if (cpu->bus != BUS_OK) return;
     cpu->SR.V = 0;
     cpu->SR.C = 0;
     cpu->SR.Z = ((data.bf & mask.bf) == 0) ? 1 : 0;
     cpu->SR.N = ((data.b[7] & __nf[offset]) != 0) ? 1 : 0;
     // tst done
     data.bf ^= mask.bf;                            // do the chg
-    putData(&data.b[8-width], addr.l, width);
+    putData(c30, &data.b[8-width], addr.l, width);
 }
 // BFINS Dn,Dm {offset:width}
-void _OP_bfinsD(const OP *ope) {
+void _OP_bfinsD(CPU30 *c30, const OP *ope) {
 #ifdef DEBUG_BF
-    System.Cpu.desassOne = 1;
+    c30->Cpu.desassOne = 1;
 #endif
 #ifdef DEBUG_BFDO
     if (cpu->s.data.w[0] & 0x0800)
-        System.Cpu.desassOne = 1;
+        c30->Cpu.desassOne = 1;
 #endif
     BF ins; ins.bf = 0;
     BF mask;
@@ -712,13 +821,13 @@ void _OP_bfinsD(const OP *ope) {
     cpu->R[ope->ead.reg].l |= ins.l[0];             // do the ins
 }
 // BFINS Dn,Ea {offset:width}
-void _OP_bfins(const OP *ope) {
+void _OP_bfins(CPU30 *c30, const OP *ope) {
 #ifdef DEBUG_BF
-    System.Cpu.desassOne = 1;
+    c30->Cpu.desassOne = 1;
 #endif
 #ifdef DEBUG_BFDO
     if (cpu->s.data.w[0] & 0x0800)
-        System.Cpu.desassOne = 1;
+        c30->Cpu.desassOne = 1;
 #endif
     MEM addr;
     BF ins; ins.bf = 0;;
@@ -741,20 +850,20 @@ void _OP_bfins(const OP *ope) {
     mask.l[1] = __bf[width];
     mask.bf >>= offset;                             // put mask in place
     width = (offset + width + 7) >> 3;              // bytes to read
-    getData(&data.b[8-width], addr.l, width);
-    if (System.bus != BUS_OK) return;
+    getData(c30, &data.b[8-width], addr.l, width);
+    if (cpu->bus != BUS_OK) return;
     data.bf &= ~mask.bf;                            // do the clr mask
     data.bf |= ins.bf;                              // do the ins
-    putData(&data.b[8-width], addr.l, width);
+    putData(c30, &data.b[8-width], addr.l, width);
 }
 // BFEXTU Dn {offset:width},Dn
-void _OP_bfextuD(const OP *ope) {
+void _OP_bfextuD(CPU30 *c30, const OP *ope) {
 #ifdef DEBUG_BF
-    System.Cpu.desassOne = 1;
+    c30->Cpu.desassOne = 1;
 #endif
 #ifdef DEBUG_BFDO
     if (cpu->s.data.w[0] & 0x0800)
-        System.Cpu.desassOne = 1;
+        c30->Cpu.desassOne = 1;
 #endif
     BF field;
     DWORD width = cpu->s.data.w[0] & 0x1F;
@@ -775,13 +884,13 @@ void _OP_bfextuD(const OP *ope) {
     cpu->R[(cpu->s.data.w[0] >> 12) & 7].l = field.l[1] >> (32 - width);         // put in place zero extended
 }
 // BFEXTU Ea {offset:width},Dn
-void _OP_bfextu(const OP *ope) {
+void _OP_bfextu(CPU30 *c30, const OP *ope) {
 #ifdef DEBUG_BF
-    System.Cpu.desassOne = 1;
+    c30->Cpu.desassOne = 1;
 #endif
 #ifdef DEBUG_BFDO
     if (cpu->s.data.w[0] & 0x0800)
-        System.Cpu.desassOne = 1;
+        c30->Cpu.desassOne = 1;
 #endif
     MEM addr;
     BF mask; mask.bf = 0;
@@ -795,8 +904,8 @@ void _OP_bfextu(const OP *ope) {
     offset &= 0x00000007;                           // offset in byte
     mask.l[1] = __bf[width];
     BYTE len = (offset + width + 7) >> 3;
-    getData(&data.b[8-len], addr.l, len);
-    if (System.bus != BUS_OK) return;
+    getData(c30, &data.b[8-len], addr.l, len);
+    if (cpu->bus != BUS_OK) return;
     data.bf <<= offset;                             // field at msb bit
     data.bf &= mask.bf;                             // mask it
     // do test with extracted value
@@ -807,13 +916,13 @@ void _OP_bfextu(const OP *ope) {
     cpu->R[(cpu->s.data.w[0] >> 12) & 7].l = data.l[1] >> (32 - width);         // put in place zero extended
 }
 // BFEXTS Dn {offset:width},Dn
-void _OP_bfextsD(const OP *ope) {
+void _OP_bfextsD(CPU30 *c30, const OP *ope) {
 #ifdef DEBUG_BF
-    System.Cpu.desassOne = 1;
+    c30->Cpu.desassOne = 1;
 #endif
 #ifdef DEBUG_BFDO
     if (cpu->s.data.w[0] & 0x0800)
-        System.Cpu.desassOne = 1;
+        c30->Cpu.desassOne = 1;
 #endif
     BF field;
     DWORD width = cpu->s.data.w[0] & 0x1F;
@@ -834,13 +943,13 @@ void _OP_bfextsD(const OP *ope) {
     cpu->R[(cpu->s.data.w[0] >> 12) & 7].sl = field.sl[1] >> (32 - width);         // put in place sign extended
 }
 // BFEXTS Ea {offset:width},Dn
-void _OP_bfexts(const OP *ope) {
+void _OP_bfexts(CPU30 *c30, const OP *ope) {
 #ifdef DEBUG_BF
-    System.Cpu.desassOne = 1;
+    c30->Cpu.desassOne = 1;
 #endif
 #ifdef DEBUG_BFDO
     if (cpu->s.data.w[0] & 0x0800)
-        System.Cpu.desassOne = 1;
+        c30->Cpu.desassOne = 1;
 #endif
     MEM addr;
     BF mask; mask.bf = 0;
@@ -854,8 +963,8 @@ void _OP_bfexts(const OP *ope) {
     offset &= 0x00000007;                           // offset in byte
     mask.l[1] = __bf[width];
     BYTE len = (offset + width + 7) >> 3;
-    getData(&data.b[8-len], addr.l, len);
-    if (System.bus != BUS_OK) return;
+    getData(c30, &data.b[8-len], addr.l, len);
+    if (cpu->bus != BUS_OK) return;
     data.bf <<= offset;                             // field at msb bit
     data.bf &= mask.bf;                             // mask it
     // do test with extracted value
@@ -866,13 +975,13 @@ void _OP_bfexts(const OP *ope) {
     cpu->R[(cpu->s.data.w[0] >> 12) & 7].sl = data.sl[1] >> (32 - width);         // put in place sign extended
 }
 // BFFFO Dn {offset:width},Dn
-void _OP_bfffoD(const OP *ope) {
+void _OP_bfffoD(CPU30 *c30, const OP *ope) {
 #ifdef DEBUG_BF
-    System.Cpu.desassOne = 1;
+    c30->Cpu.desassOne = 1;
 #endif
 #ifdef DEBUG_BFDO
     if (cpu->s.data.w[0] & 0x0800)
-        System.Cpu.desassOne = 1;
+        c30->Cpu.desassOne = 1;
 #endif
     BF field;
     DWORD width = cpu->s.data.w[0] & 0x1F;
@@ -902,13 +1011,13 @@ void _OP_bfffoD(const OP *ope) {
     cpu->R[(cpu->s.data.w[0] >> 12) & 7].l = found;
 }
 // BFFFO Ea {offset:width},Dn
-void _OP_bfffo(const OP *ope) {
+void _OP_bfffo(CPU30 *c30, const OP *ope) {
 #ifdef DEBUG_BF
-    System.Cpu.desassOne = 1;
+    c30->Cpu.desassOne = 1;
 #endif
 #ifdef DEBUG_BFDO
     if (cpu->s.data.w[0] & 0x0800)
-        System.Cpu.desassOne = 1;
+        c30->Cpu.desassOne = 1;
 #endif
     MEM addr;
     BF mask; mask.bf = 0;
@@ -923,8 +1032,8 @@ void _OP_bfffo(const OP *ope) {
     offset &= 0x00000007;                           // offset in byte
     mask.l[1] = __bf[width];
     width = (offset + width + 7) >> 3;              // bytes to read
-    getData(&data.b[8-width], addr.l, width);
-    if (System.bus != BUS_OK) return;
+    getData(c30, &data.b[8-width], addr.l, width);
+    if (cpu->bus != BUS_OK) return;
     data.bf <<= offset;             // field at msb bit
     data.bf &= mask.bf;             // mask it
     // do test with extracted value
@@ -944,7 +1053,7 @@ void _OP_bfffo(const OP *ope) {
 }
 
 // MOVEC Rc,Rn
-void _OP_moveccn(const OP *ope) {
+void _OP_moveccn(CPU30 *c30, const OP *ope) {
     DWORD data = 0;
     BYTE reg = (cpu->s.data.w[0] & 0xF000) >> 12;
     WORD cr = cpu->s.data.w[0] & 0x0FFF;
@@ -989,7 +1098,7 @@ void _OP_moveccn(const OP *ope) {
     cpu->R[reg].l = data;
 }
 // MOVEC Rn,Rc
-void _OP_movecnc(const OP *ope) {
+void _OP_movecnc(CPU30 *c30, const OP *ope) {
     DWORD data;
     BYTE reg = (cpu->s.data.w[0] & 0xF000) >> 12;
     WORD cr = cpu->s.data.w[0] & 0x0FFF;
@@ -1034,37 +1143,37 @@ void _OP_movecnc(const OP *ope) {
 }
 
 // MOVEP Dx,(d,Ay)
-void _OP_movep_1(const OP *ope) {
+void _OP_movep_1(CPU30 *c30, const OP *ope) {
     if (ope->eas.isize == 4) {
-        putData(& cpu->s.data.b[3], cpu->d.addr.l, 1);
-        if (System.bus != BUS_OK) return;
+        putData(c30, & cpu->s.data.b[3], cpu->d.addr.l, 1);
+        if (cpu->bus != BUS_OK) return;
         cpu->d.addr.l += 2;
-        putData(& cpu->s.data.b[2], cpu->d.addr.l, 1);
-        if (System.bus != BUS_OK) return;
+        putData(c30, & cpu->s.data.b[2], cpu->d.addr.l, 1);
+        if (cpu->bus != BUS_OK) return;
         cpu->d.addr.l += 2;
     }
-    putData(& cpu->s.data.b[1], cpu->d.addr.l, 1);
-    if (System.bus != BUS_OK) return;
+    putData(c30, & cpu->s.data.b[1], cpu->d.addr.l, 1);
+    if (cpu->bus != BUS_OK) return;
     cpu->d.addr.l += 2;
-    putData(& cpu->s.data.b[0], cpu->d.addr.l, 1);
+    putData(c30, & cpu->s.data.b[0], cpu->d.addr.l, 1);
 }
 // MOVEP (d,Ay),Dx
-void _OP_movep_2(const OP *ope) {
+void _OP_movep_2(CPU30 *c30, const OP *ope) {
     if (ope->eas.isize == 4) {
-        getData(& cpu->result.b[3], cpu->s.addr.l, 1);
-        if (System.bus != BUS_OK) return;
+        getData(c30, & cpu->result.b[3], cpu->s.addr.l, 1);
+        if (cpu->bus != BUS_OK) return;
         cpu->s.addr.l += 2;
-        getData(& cpu->result.b[2], cpu->s.addr.l, 1);
-        if (System.bus != BUS_OK) return;
+        getData(c30, & cpu->result.b[2], cpu->s.addr.l, 1);
+        if (cpu->bus != BUS_OK) return;
         cpu->s.addr.l += 2;
     }
-    getData(& cpu->result.b[1], cpu->s.addr.l, 1);
-    if (System.bus != BUS_OK) return;
+    getData(c30, & cpu->result.b[1], cpu->s.addr.l, 1);
+    if (cpu->bus != BUS_OK) return;
     cpu->s.addr.l += 2;
-    getData(& cpu->result.b[0], cpu->s.addr.l, 1);
+    getData(c30, & cpu->result.b[0], cpu->s.addr.l, 1);
 }
 // BTST
-void _OP_btst(const OP *ope) {
+void _OP_btst(CPU30 *c30, const OP *ope) {
     if (ope->ead.imode == EA_D) {                // BTST ,Dn
         cpu->s.data.l = 1 << (cpu->s.data.b[0] & 0x1F);
     } else {
@@ -1073,10 +1182,10 @@ void _OP_btst(const OP *ope) {
     cpu->SR.Z = (cpu->d.data.l & cpu->s.data.l) ? 0 : 1;
 }
 // BCHG
-void _OP_bchg(const OP *ope) {
+void _OP_bchg(CPU30 *c30, const OP *ope) {
     if (ope->ead.imode == EA_D) {                // BCHG ,Dn
         if ((cpu->s.data.b[0] & 0x1F) > 15) {
-            System.dcycles += 2;
+            cpu->dcycles += 2;
         }
         cpu->s.data.l = 1 << (cpu->s.data.b[0] & 0x1F);
     } else {
@@ -1086,10 +1195,10 @@ void _OP_bchg(const OP *ope) {
     cpu->result.l = cpu->d.data.l ^ cpu->s.data.l;
 }
 // BCLR
-void _OP_bclr(const OP *ope) {
+void _OP_bclr(CPU30 *c30, const OP *ope) {
     if (ope->ead.imode == EA_D) {
         if ((cpu->s.data.b[0] & 0x1F) > 15) {
-            System.dcycles += 2;
+            cpu->dcycles += 2;
         }
         cpu->s.data.l = 1 << (cpu->s.data.b[0] & 0x1F);
     } else {
@@ -1099,10 +1208,10 @@ void _OP_bclr(const OP *ope) {
     cpu->result.l = cpu->d.data.l & (~cpu->s.data.l);
 }
 // BSET
-void _OP_bset(const OP *ope) {
+void _OP_bset(CPU30 *c30, const OP *ope) {
     if (ope->ead.imode == EA_D) {                 // BSET ,Dn
         if ((cpu->s.data.b[0] & 0x1F) > 15) {
-            System.dcycles += 2;
+            cpu->dcycles += 2;
         }
         cpu->s.data.l = 1 << (cpu->s.data.b[0] & 0x1F);
     } else {
@@ -1112,7 +1221,7 @@ void _OP_bset(const OP *ope) {
     cpu->result.l = cpu->d.data.l | cpu->s.data.l;
 }
 // OR
-void _OP_or(const OP *ope)  {
+void _OP_or(CPU30 *c30, const OP *ope)  {
     cpu->SR.C = 0;
     cpu->SR.V = 0;
     switch(ope->eas.isize) {
@@ -1134,7 +1243,7 @@ void _OP_or(const OP *ope)  {
     }
 }
 // AND
-void _OP_and(const OP *ope)  {
+void _OP_and(CPU30 *c30, const OP *ope)  {
     cpu->SR.C = 0;
     cpu->SR.V = 0;
     switch(ope->eas.isize) {
@@ -1156,7 +1265,7 @@ void _OP_and(const OP *ope)  {
     }
 }
 // EOR
-void _OP_eor(const OP *ope) {
+void _OP_eor(CPU30 *c30, const OP *ope) {
     cpu->SR.C = 0;
     cpu->SR.V = 0;
     switch(ope->eas.isize) {
@@ -1178,7 +1287,7 @@ void _OP_eor(const OP *ope) {
     }
 }
 // ADD
-void _OP_add(const OP *ope) {
+void _OP_add(CPU30 *c30, const OP *ope) {
     switch (ope->eas.isize) {
         case 1:
             cpu->result.b[0] = cpu->s.data.b[0] + cpu->d.data.b[0];
@@ -1205,11 +1314,11 @@ void _OP_add(const OP *ope) {
     cpu->SR.X = cpu->SR.C;
 }
 // ADDA Ea, An                  sign extend done at read ...
-void _OP_adda(const OP *ope) {
+void _OP_adda(CPU30 *c30, const OP *ope) {
     cpu->result.l = cpu->s.data.l + cpu->d.data.l;
 }
 // ADDX
-void _OP_addx(const OP *ope) {
+void _OP_addx(CPU30 *c30, const OP *ope) {
     switch (ope->eas.isize) {
         case 1:
             cpu->result.b[0] = cpu->s.data.b[0] + cpu->d.data.b[0] + (cpu->SR.X ? 1 : 0);
@@ -1239,7 +1348,7 @@ void _OP_addx(const OP *ope) {
     cpu->SR.X = cpu->SR.C;
 }
 // SUB
-void _OP_sub(const OP *ope) {
+void _OP_sub(CPU30 *c30, const OP *ope) {
     switch (ope->eas.isize) {
         case 1:
             cpu->result.b[0] = cpu->d.data.b[0] - cpu->s.data.b[0];
@@ -1266,11 +1375,11 @@ void _OP_sub(const OP *ope) {
     cpu->SR.X = cpu->SR.C;
 }
 // SUBA                             // sign extend done at read
-void _OP_suba(const OP *ope) {
+void _OP_suba(CPU30 *c30, const OP *ope) {
     cpu->result.l = cpu->d.data.l - cpu->s.data.l;
 }
 // SUBX
-void _OP_subx(const OP *ope) {
+void _OP_subx(CPU30 *c30, const OP *ope) {
     switch (ope->eas.isize) {
         case 1:
             cpu->result.b[0] = cpu->d.data.b[0] - cpu->s.data.b[0] - (cpu->SR.X ? 1 : 0);
@@ -1300,7 +1409,7 @@ void _OP_subx(const OP *ope) {
     cpu->SR.X = cpu->SR.C;
 }
 // ABCD
-void _OP_abcd(const OP *ope) {
+void _OP_abcd(CPU30 *c30, const OP *ope) {
 //    cpu->desassOne = 1;
     uint16_t a,b,r,t;
 //    uint8_t xx = cpu->SR.X;
@@ -1324,7 +1433,7 @@ void _OP_abcd(const OP *ope) {
 //    fprintf(stderr, "%02X + %02X + %d = %02X\n", cpu->s.data.b[0], cpu->d.data.b[0], xx, cpu->result.b[0]);
 }
 // SBCD
-void _OP_sbcd(const OP *ope) {
+void _OP_sbcd(CPU30 *c30, const OP *ope) {
 //    cpu->desassOne = 1;
     uint16_t a,b,r,t,d;
 //    uint8_t xx = cpu->SR.X;
@@ -1351,7 +1460,7 @@ void _OP_sbcd(const OP *ope) {
 }
 
 // CMP Ea,Dn ; CMPM (An)+,(An)+
-void _OP_cmp(const OP *ope) {
+void _OP_cmp(CPU30 *c30, const OP *ope) {
     switch (ope->eas.isize) {
         case 1:
             cpu->result.sb[0] = cpu->d.data.sb[0] - cpu->s.data.sb[0];
@@ -1377,7 +1486,7 @@ void _OP_cmp(const OP *ope) {
     }
 }
 // CMPA Ea,An                   sign extend done at read
-void _OP_cmpa(const OP *ope) {
+void _OP_cmpa(CPU30 *c30, const OP *ope) {
     cpu->result.l = cpu->d.data.l - cpu->s.data.l;
     cpu->SR.C = ((SL && !DL) || (RL && !DL) || (SL && RL)) ? 1 : 0;
     cpu->SR.V = ((!SL && DL && !RL) || (SL && !DL && RL)) ? 1 : 0;
@@ -1385,7 +1494,7 @@ void _OP_cmpa(const OP *ope) {
     cpu->SR.N = RL;
 }
 // MOVE.B Ea,Ea
-void _OP_moveb(const OP *ope) {
+void _OP_moveb(CPU30 *c30, const OP *ope) {
     cpu->result.b[0] = cpu->s.data.b[0];
     cpu->SR.C = 0;
     cpu->SR.V = 0;
@@ -1393,7 +1502,7 @@ void _OP_moveb(const OP *ope) {
     cpu->SR.N = RB;
 }
 // MOVE.W Ea,Ea
-void _OP_movew(const OP *ope) {
+void _OP_movew(CPU30 *c30, const OP *ope) {
     cpu->result.w[0] = cpu->s.data.w[0];
     cpu->SR.C = 0;
     cpu->SR.V = 0;
@@ -1401,7 +1510,7 @@ void _OP_movew(const OP *ope) {
     cpu->SR.N = RW;
 }
 // MOVE.L Ea,Ea
-void _OP_movel(const OP *ope) {
+void _OP_movel(CPU30 *c30, const OP *ope) {
     cpu->result.l = cpu->s.data.l;
     cpu->SR.C = 0;
     cpu->SR.V = 0;
@@ -1409,19 +1518,19 @@ void _OP_movel(const OP *ope) {
     cpu->SR.N = RL;
 }
 // MOVEA.W Ea,An
-void _OP_moveaw(const OP *ope) {
+void _OP_moveaw(CPU30 *c30, const OP *ope) {
     cpu->result.sl = (SDWORD)(cpu->s.data.sw[0]);                       // with sign extension
 }
 // MOVEA.L Ea,An
-void _OP_moveal(const OP *ope) {
+void _OP_moveal(CPU30 *c30, const OP *ope) {
     cpu->result.l = cpu->s.data.l;
 }
 // LEA EA,An
-void _OP_lea(const OP *ope) {
+void _OP_lea(CPU30 *c30, const OP *ope) {
     cpu->result.l = cpu->s.addr.l;
 }
 // CHK(.W) Ea,Dn
-void _OP_chkw(const OP *ope) {
+void _OP_chkw(CPU30 *c30, const OP *ope) {
     if (cpu->d.data.sw[0] < 0) {                          // Dn < 0
         cpu->SR.N = 1;
         cpu->vector = 6;
@@ -1431,7 +1540,7 @@ void _OP_chkw(const OP *ope) {
     }
 }
 // CHK(.L) Ea,Dn 68020+
-void _OP_chkl(const OP *ope) {
+void _OP_chkl(CPU30 *c30, const OP *ope) {
     fprintf(stderr, "CHK.L seen\n");
     if (cpu->d.data.sl < 0) {                          // Dn < 0
         cpu->SR.N = 1;
@@ -1442,7 +1551,7 @@ void _OP_chkl(const OP *ope) {
     }
 }
 // NEGX Ea
-void _OP_negx(const OP *ope) {
+void _OP_negx(CPU30 *c30, const OP *ope) {
     switch (ope->eas.isize) {
         case 1:
             cpu->result.sb[0] = 0 - cpu->s.data.sb[0] - (cpu->SR.X ? 1 : 0);
@@ -1472,7 +1581,7 @@ void _OP_negx(const OP *ope) {
     cpu->SR.X = cpu->SR.C;
 }
 // NEG Ea
-void _OP_neg(const OP *ope) {
+void _OP_neg(CPU30 *c30, const OP *ope) {
     switch (ope->eas.isize) {
         case 1:
             cpu->result.sb[0] = 0 - cpu->s.data.sb[0];
@@ -1499,7 +1608,7 @@ void _OP_neg(const OP *ope) {
     cpu->SR.X = cpu->SR.C;
 }
 // CLR Ea
-void _OP_clr(const OP *ope) {
+void _OP_clr(CPU30 *c30, const OP *ope) {
     cpu->result.l = 0x00000000;
     cpu->SR.C = 0;
     cpu->SR.V = 0;
@@ -1507,7 +1616,7 @@ void _OP_clr(const OP *ope) {
     cpu->SR.N = 0;
 }
 // NOT Ea
-void _OP_not(const OP *ope) {
+void _OP_not(CPU30 *c30, const OP *ope) {
     switch (ope->eas.isize) {
         case 1:
             cpu->result.b[0] = ~cpu->s.data.b[0];
@@ -1529,40 +1638,40 @@ void _OP_not(const OP *ope) {
     cpu->SR.V = 0;
 }
 // ORI to SR
-void _OP_orisr(const OP *ope) {
+void _OP_orisr(CPU30 *c30, const OP *ope) {
     cpu->result.w[0] = cpu->s.data.w[0] | cpu->d.data.w[0];
 }
 // ANDI to SR
-void _OP_andisr(const OP *ope) {
+void _OP_andisr(CPU30 *c30, const OP *ope) {
     cpu->result.w[0] = cpu->s.data.w[0] & cpu->d.data.w[0];
 }
 // EORI to SR
-void _OP_eorisr(const OP *ope) {
+void _OP_eorisr(CPU30 *c30, const OP *ope) {
     cpu->result.w[0] = cpu->s.data.w[0] ^ cpu->d.data.w[0];
 }
 // ORI to CR
-void _OP_oricr(const OP *ope) {
+void _OP_oricr(CPU30 *c30, const OP *ope) {
     cpu->result.w[0] = cpu->s.data.w[0] | cpu->d.data.w[0];
 }
 // ANDI to CR
-void _OP_andicr(const OP *ope) {
+void _OP_andicr(CPU30 *c30, const OP *ope) {
     cpu->result.w[0] = cpu->s.data.w[0] & cpu->d.data.w[0];
 }
 // EORI to CR
-void _OP_eoricr(const OP *ope) {
+void _OP_eoricr(CPU30 *c30, const OP *ope) {
     cpu->result.w[0] = cpu->s.data.w[0] ^ cpu->d.data.w[0];
 }
 // MOVE from to SR
-void _OP_movesr(const OP *ope) {
+void _OP_movesr(CPU30 *c30, const OP *ope) {
     cpu->result.w[0] = cpu->s.data.w[0];
 }
 // MOVE from to CCR
-void _OP_moveccr(const OP *ope) {
+void _OP_moveccr(CPU30 *c30, const OP *ope) {
     cpu->result.w[0] = cpu->s.data.w[0];
 }
 
 // NBCD Ea
-void _OP_nbcd(const OP *ope) {
+void _OP_nbcd(CPU30 *c30, const OP *ope) {
     BYTE xx = cpu->SR.X;
     cpu->desassOne = 1;
     SBYTE a,b;
@@ -1588,7 +1697,7 @@ void _OP_nbcd(const OP *ope) {
     fprintf(stderr, "0 - %02X + %d = %02X\n", cpu->s.data.b[0], xx, cpu->result.b[0]);
 }
 // SWAP
-void _OP_swap(const OP *ope) {
+void _OP_swap(CPU30 *c30, const OP *ope) {
     cpu->result.w[0] = cpu->s.data.w[1];
     cpu->result.w[1] = cpu->s.data.w[0];
     cpu->SR.C = 0;
@@ -1598,12 +1707,12 @@ void _OP_swap(const OP *ope) {
 }
 
 // PEA Ea
-void _OP_pea(const OP *ope) {
+void _OP_pea(CPU30 *c30, const OP *ope) {
     cpu->result.l = cpu->s.addr.l;
 }
 
 // EXT
-void _OP_ext(const OP *ope) {
+void _OP_ext(CPU30 *c30, const OP *ope) {
     if (ope->eas.isize == 2) {
         cpu->result.sw[0] = (SWORD)(cpu->s.data.sb[0]);                        // with sign extension
         cpu->SR.N = RW;
@@ -1617,7 +1726,7 @@ void _OP_ext(const OP *ope) {
     cpu->SR.V = 0;
 }
 // EXTB
-void _OP_extb(const OP *ope) {
+void _OP_extb(CPU30 *c30, const OP *ope) {
     // fprintf(stderr, "EXTB seen\n");
     cpu->result.sl = (SDWORD)(cpu->s.data.sb[0]);                  // with sign extension
     cpu->SR.N = RL;
@@ -1627,7 +1736,7 @@ void _OP_extb(const OP *ope) {
 }
 
 // MOVEM L,Ea           68000 & 68010 store initial value for reg
-void _OP_movemlea(const OP *ope) {
+void _OP_movemlea(CPU30 *c30, const OP *ope) {
     int count = 0;
     MEM *reg;
     unsigned int list = cpu->s.data.w[0];
@@ -1649,9 +1758,9 @@ void _OP_movemlea(const OP *ope) {
     while (list != 0x0000) {
         const int b = __builtin_ctz(list);
         reg = rev ? &cpu->R[15 - b] : &cpu->R[b];
-        putData((BYTE *) reg, addr, size);    // same for W and L (big endian)
+        putData(c30, (BYTE *) reg, addr, size);    // same for W and L (big endian)
         count++;
-        if (System.bus != BUS_OK) return;
+        if (cpu->bus != BUS_OK) return;
         if (rev)
             addr -= size;
         else
@@ -1661,10 +1770,10 @@ void _OP_movemlea(const OP *ope) {
     if (rev) {                            // -(An), store addr back to reg
         cpu->R[ope->ead.reg].l = addr + size;
     }
-    System.dcycles += 2 * count;
+    cpu->dcycles += 2 * count;
 }
 // MOVEM Ea,L
-void _OP_movemeal(const OP *ope) {
+void _OP_movemeal(CPU30 *c30, const OP *ope) {
     MEM data;
     int count = 0;
     unsigned int list = cpu->s.data.w[0];
@@ -1680,8 +1789,8 @@ void _OP_movemeal(const OP *ope) {
     // bit b of the list -> R[b], in increasing bit order
     while (list != 0x0000) {
         reg = &cpu->R[__builtin_ctz(list)];
-        getData((BYTE *) &data.l, addr, size);    // same for W and L (endianness)
-        if (System.bus != BUS_OK) return;
+        getData(c30, (BYTE *) &data.l, addr, size);    // same for W and L (endianness)
+        if (cpu->bus != BUS_OK) return;
         if (size == 2) {
             reg->sl = data.sw[0];           // with sign extend
         } else {
@@ -1693,10 +1802,10 @@ void _OP_movemeal(const OP *ope) {
     if (ope->ead.imode == EA_IAI) {                            // (An)+, store addr back to reg
         cpu->R[ope->ead.reg].l = addr;
     }
-    System.dcycles += 2 * count;
+    cpu->dcycles += 2 * count;
 }
 // TST Ea
-void _OP_tst(const OP *ope) {
+void _OP_tst(CPU30 *c30, const OP *ope) {
     cpu->result.l = cpu->s.data.l;        // just for the tests ...
     cpu->SR.C = 0;
     cpu->SR.V = 0;
@@ -1716,7 +1825,15 @@ void _OP_tst(const OP *ope) {
     }
 }
 // TAS Ea
-void _OP_tas(const OP *ope) {
+void _OP_tas(CPU30 *c30, const OP *ope) {
+#ifdef CPU30_MT
+    BYTE *h;                                    // s98: atomic on the host (wead false: Dn or read only)
+    if (cpu->wead && ope->eas.imode != EA_D && (h = Mem30_RmwPtr(c30, cpu->s.addr.l, 1)) != NULL) {
+        cpu->s.data.b[0] = __atomic_fetch_or(h, 0x80, __ATOMIC_SEQ_CST);
+        cpu->wead = false;
+        if (ope->eas.imode == EA_IAI) cpu->R[ope->eas.reg].l += (ope->eas.reg == 15) ? 2 : 1;
+    }
+#endif
     cpu->SR.C = 0;
     cpu->SR.V = 0;
     cpu->SR.Z = (cpu->s.data.b[0] == 0x00) ? 1 : 0;
@@ -1724,319 +1841,319 @@ void _OP_tas(const OP *ope) {
     cpu->result.b[0] = 0x80 | cpu->s.data.b[0];
 }
 // JMP Ea
-void _OP_jmp(const OP *ope) {
+void _OP_jmp(CPU30 *c30, const OP *ope) {
     cpu->PC = cpu->s.addr.l;
 }
 // JSR Ea
-void _OP_jsr(const OP *ope) {
+void _OP_jsr(CPU30 *c30, const OP *ope) {
     DEC4SP;
     PUSHL(cpu->PC);
-    System.dcycles += 8;
-    if (System.bus != BUS_OK) return;
+    cpu->dcycles += 8;
+    if (cpu->bus != BUS_OK) return;
     cpu->PC = cpu->s.addr.l;
 }
 // TRAP #
-void _OP_trap(const OP *ope) {
+void _OP_trap(CPU30 *c30, const OP *ope) {
     cpu->vector = 32 + cpu->s.data.b[0];
 }
 // LINK An,#
-void _OP_link(const OP *ope) {
+void _OP_link(CPU30 *c30, const OP *ope) {
     DEC4SP;
     PUSHL(cpu->s.data.l);
-    if (System.bus != BUS_OK) return;
+    if (cpu->bus != BUS_OK) return;
     cpu->R[ope->eas.reg].l = cpu->R[15].l;
     cpu->R[15].l += (DWORD)(cpu->d.data.sl);                 // with sign
 }
 // UNLK An
-void _OP_unlk(const OP *ope) {
+void _OP_unlk(CPU30 *c30, const OP *ope) {
     cpu->R[15].l = cpu->s.data.l;
     POPL(cpu->result.l);
-    System.dcycles += 8;
-    if (System.bus != BUS_OK) return;
+    cpu->dcycles += 8;
+    if (cpu->bus != BUS_OK) return;
     INC4SP;
 }
 // RESET
-void _OP_reset(const OP *ope) {
+void _OP_reset(CPU30 *c30, const OP *ope) {
 //    LineReset(); // only assert rest external line to reset peripherals
-    System.dcycles += 128;
+    cpu->dcycles += 128;
 }
 // NOP
-void _OP_nop(const OP *ope) {
+void _OP_nop(CPU30 *c30, const OP *ope) {
 }
 // RTD #
-void _OP_rtd(const OP *ope) {
+void _OP_rtd(CPU30 *c30, const OP *ope) {
     POPL(cpu->PC);
-    if (System.bus != BUS_OK)
+    if (cpu->bus != BUS_OK)
         return;
     INC4SP;
     cpu->R[15].l += cpu->s.data.sw[0];
 }
 
 // RTS
-void _OP_rts(const OP *ope) {
+void _OP_rts(CPU30 *c30, const OP *ope) {
     POPL(cpu->PC);
-    if (System.bus == BUS_OK) {
+    if (cpu->bus == BUS_OK) {
         INC4SP;
     }
 }
 // TRAPV
-void _OP_trapv(const OP *ope) {
+void _OP_trapv(CPU30 *c30, const OP *ope) {
     if (cpu->SR.V)
         cpu->vector = 7;
 }
 // RTR
-void _OP_rtr(const OP *ope) {
+void _OP_rtr(CPU30 *c30, const OP *ope) {
     WORD data;
     POPW(data);
-    if (System.bus != BUS_OK)
+    if (cpu->bus != BUS_OK)
         return;
     cpu->SR.r[0] = (BYTE)(data & 0x001F);
     INC2SP;
     POPL(cpu->PC);
-    if (System.bus != BUS_OK)
+    if (cpu->bus != BUS_OK)
         return;
     INC4SP;
 }
 // DBCC
-void _OP_dbcc0(const OP *ope) {
-    System.dcycles += 4;
+void _OP_dbcc0(CPU30 *c30, const OP *ope) {
+    cpu->dcycles += 4;
 }
-void _OP_dbcc1(const OP *ope) {
-    if (--cpu->R[ope->eas.reg].w[0] != 0xFFFF) { cpu->PC = cpu->d.addr.l; System.dcycles += 2;} else System.dcycles += 6;
+void _OP_dbcc1(CPU30 *c30, const OP *ope) {
+    if (--cpu->R[ope->eas.reg].w[0] != 0xFFFF) { cpu->PC = cpu->d.addr.l; cpu->dcycles += 2;} else cpu->dcycles += 6;
 }
-void _OP_dbcc2(const OP *ope) {
+void _OP_dbcc2(CPU30 *c30, const OP *ope) {
     if (cpu->SR.C || cpu->SR.Z) {
-        if (--cpu->R[ope->eas.reg].w[0] != 0xFFFF) { cpu->PC = cpu->d.addr.l; System.dcycles += 2;} else System.dcycles += 6;
-    } else System.dcycles += 4;
+        if (--cpu->R[ope->eas.reg].w[0] != 0xFFFF) { cpu->PC = cpu->d.addr.l; cpu->dcycles += 2;} else cpu->dcycles += 6;
+    } else cpu->dcycles += 4;
 }
-void _OP_dbcc3(const OP *ope) {
+void _OP_dbcc3(CPU30 *c30, const OP *ope) {
     if (!cpu->SR.C && !cpu->SR.Z) {
-        if (--cpu->R[ope->eas.reg].w[0] != 0xFFFF) { cpu->PC = cpu->d.addr.l; System.dcycles += 2;} else System.dcycles += 6;
-    } else System.dcycles += 4;
+        if (--cpu->R[ope->eas.reg].w[0] != 0xFFFF) { cpu->PC = cpu->d.addr.l; cpu->dcycles += 2;} else cpu->dcycles += 6;
+    } else cpu->dcycles += 4;
 }
-void _OP_dbcc4(const OP *ope) {
+void _OP_dbcc4(CPU30 *c30, const OP *ope) {
     if (cpu->SR.C) {
-        if (--cpu->R[ope->eas.reg].w[0] != 0xFFFF) { cpu->PC = cpu->d.addr.l; System.dcycles += 2;} else System.dcycles += 6;
-    } else System.dcycles += 4;
+        if (--cpu->R[ope->eas.reg].w[0] != 0xFFFF) { cpu->PC = cpu->d.addr.l; cpu->dcycles += 2;} else cpu->dcycles += 6;
+    } else cpu->dcycles += 4;
 }
-void _OP_dbcc5(const OP *ope) {
+void _OP_dbcc5(CPU30 *c30, const OP *ope) {
     if (!cpu->SR.C) {
-        if (--cpu->R[ope->eas.reg].w[0] != 0xFFFF) { cpu->PC = cpu->d.addr.l; System.dcycles += 2;} else System.dcycles += 6;
-    } else System.dcycles += 4;
+        if (--cpu->R[ope->eas.reg].w[0] != 0xFFFF) { cpu->PC = cpu->d.addr.l; cpu->dcycles += 2;} else cpu->dcycles += 6;
+    } else cpu->dcycles += 4;
 }
-void _OP_dbcc6(const OP *ope) {
+void _OP_dbcc6(CPU30 *c30, const OP *ope) {
     if (cpu->SR.Z) {
-        if (--cpu->R[ope->eas.reg].w[0] != 0xFFFF) { cpu->PC = cpu->d.addr.l; System.dcycles += 2;} else System.dcycles += 6;
-    } else System.dcycles += 4;
+        if (--cpu->R[ope->eas.reg].w[0] != 0xFFFF) { cpu->PC = cpu->d.addr.l; cpu->dcycles += 2;} else cpu->dcycles += 6;
+    } else cpu->dcycles += 4;
 }
-void _OP_dbcc7(const OP *ope) {
+void _OP_dbcc7(CPU30 *c30, const OP *ope) {
     if (!cpu->SR.Z) {
-        if (--cpu->R[ope->eas.reg].w[0] != 0xFFFF) { cpu->PC = cpu->d.addr.l; System.dcycles += 2;} else System.dcycles += 6;
-    } else System.dcycles += 4;
+        if (--cpu->R[ope->eas.reg].w[0] != 0xFFFF) { cpu->PC = cpu->d.addr.l; cpu->dcycles += 2;} else cpu->dcycles += 6;
+    } else cpu->dcycles += 4;
 }
-void _OP_dbcc8(const OP *ope) {
+void _OP_dbcc8(CPU30 *c30, const OP *ope) {
     if (cpu->SR.V) {
-        if (--cpu->R[ope->eas.reg].w[0] != 0xFFFF) { cpu->PC = cpu->d.addr.l; System.dcycles += 2;} else System.dcycles += 6;
-    } else System.dcycles += 4;
+        if (--cpu->R[ope->eas.reg].w[0] != 0xFFFF) { cpu->PC = cpu->d.addr.l; cpu->dcycles += 2;} else cpu->dcycles += 6;
+    } else cpu->dcycles += 4;
 }
-void _OP_dbcc9(const OP *ope) {
+void _OP_dbcc9(CPU30 *c30, const OP *ope) {
     if (!cpu->SR.V) {
-        if (--cpu->R[ope->eas.reg].w[0] != 0xFFFF) { cpu->PC = cpu->d.addr.l; System.dcycles += 2;} else System.dcycles += 6;
-    } else System.dcycles += 4;
+        if (--cpu->R[ope->eas.reg].w[0] != 0xFFFF) { cpu->PC = cpu->d.addr.l; cpu->dcycles += 2;} else cpu->dcycles += 6;
+    } else cpu->dcycles += 4;
 }
-void _OP_dbccA(const OP *ope) {
+void _OP_dbccA(CPU30 *c30, const OP *ope) {
     if (cpu->SR.N) {
-        if (--cpu->R[ope->eas.reg].w[0] != 0xFFFF) { cpu->PC = cpu->d.addr.l; System.dcycles += 2;} else System.dcycles += 6;
-    } else System.dcycles += 4;
+        if (--cpu->R[ope->eas.reg].w[0] != 0xFFFF) { cpu->PC = cpu->d.addr.l; cpu->dcycles += 2;} else cpu->dcycles += 6;
+    } else cpu->dcycles += 4;
 }
-void _OP_dbccB(const OP *ope) {
+void _OP_dbccB(CPU30 *c30, const OP *ope) {
     if (!cpu->SR.N) {
-        if (--cpu->R[ope->eas.reg].w[0] != 0xFFFF) { cpu->PC = cpu->d.addr.l; System.dcycles += 2;} else System.dcycles += 6;
-    } else System.dcycles += 4;
+        if (--cpu->R[ope->eas.reg].w[0] != 0xFFFF) { cpu->PC = cpu->d.addr.l; cpu->dcycles += 2;} else cpu->dcycles += 6;
+    } else cpu->dcycles += 4;
 }
-void _OP_dbccC(const OP *ope) {
+void _OP_dbccC(CPU30 *c30, const OP *ope) {
     if (!((cpu->SR.N && cpu->SR.V) || (!cpu->SR.N && !cpu->SR.V))) {
-        if (--cpu->R[ope->eas.reg].w[0] != 0xFFFF) { cpu->PC = cpu->d.addr.l; System.dcycles += 2;} else System.dcycles += 6;
-    } else System.dcycles += 4;
+        if (--cpu->R[ope->eas.reg].w[0] != 0xFFFF) { cpu->PC = cpu->d.addr.l; cpu->dcycles += 2;} else cpu->dcycles += 6;
+    } else cpu->dcycles += 4;
 }
-void _OP_dbccD(const OP *ope) {
+void _OP_dbccD(CPU30 *c30, const OP *ope) {
     if (!((cpu->SR.N && !cpu->SR.V) || (!cpu->SR.N && cpu->SR.V))) {
-        if (--cpu->R[ope->eas.reg].w[0] != 0xFFFF) { cpu->PC = cpu->d.addr.l; System.dcycles += 2;} else System.dcycles += 6;
-    } else System.dcycles += 4;
+        if (--cpu->R[ope->eas.reg].w[0] != 0xFFFF) { cpu->PC = cpu->d.addr.l; cpu->dcycles += 2;} else cpu->dcycles += 6;
+    } else cpu->dcycles += 4;
 }
-void _OP_dbccE(const OP *ope) {
+void _OP_dbccE(CPU30 *c30, const OP *ope) {
     if (!((cpu->SR.N && cpu->SR.V && !cpu->SR.Z) || (!cpu->SR.N && !cpu->SR.V && !cpu->SR.Z))) {
-        if (--cpu->R[ope->eas.reg].w[0] != 0xFFFF) { cpu->PC = cpu->d.addr.l; System.dcycles += 2;} else System.dcycles += 6;
-    } else System.dcycles += 4;
+        if (--cpu->R[ope->eas.reg].w[0] != 0xFFFF) { cpu->PC = cpu->d.addr.l; cpu->dcycles += 2;} else cpu->dcycles += 6;
+    } else cpu->dcycles += 4;
 }
-void _OP_dbccF(const OP *ope) {
+void _OP_dbccF(CPU30 *c30, const OP *ope) {
     if (!((cpu->SR.N && !cpu->SR.V) || (!cpu->SR.N && cpu->SR.V) || cpu->SR.Z)) {
-        if (--cpu->R[ope->eas.reg].w[0] != 0xFFFF) { cpu->PC = cpu->d.addr.l; System.dcycles += 2;} else System.dcycles += 6;
-    } else System.dcycles += 4;
+        if (--cpu->R[ope->eas.reg].w[0] != 0xFFFF) { cpu->PC = cpu->d.addr.l; cpu->dcycles += 2;} else cpu->dcycles += 6;
+    } else cpu->dcycles += 4;
 }
 // SCC Ea
-void _OP_scc0(const OP *ope) {
-    cpu->result.b[0] = 0xFF; // if (ope->eas.imode == EA_D) System.dcycles += 2;
+void _OP_scc0(CPU30 *c30, const OP *ope) {
+    cpu->result.b[0] = 0xFF; // if (ope->eas.imode == EA_D) cpu->dcycles += 2;
 }
-void _OP_scc1(const OP *ope) {
+void _OP_scc1(CPU30 *c30, const OP *ope) {
     cpu->result.b[0] = 0x00;
 }
-void _OP_scc2(const OP *ope) {
+void _OP_scc2(CPU30 *c30, const OP *ope) {
     if (!cpu->SR.C && !cpu->SR.Z) {
-        cpu->result.b[0] = 0xFF; // if (ope->eas.imode == EA_D) System.dcycles += 2;
+        cpu->result.b[0] = 0xFF; // if (ope->eas.imode == EA_D) cpu->dcycles += 2;
     } else cpu->result.b[0] = 0x00;
 }
-void _OP_scc3(const OP *ope) {
+void _OP_scc3(CPU30 *c30, const OP *ope) {
     if (cpu->SR.C || cpu->SR.Z) {
-        cpu->result.b[0] = 0xFF; // if (ope->eas.imode == EA_D) System.dcycles += 2;
+        cpu->result.b[0] = 0xFF; // if (ope->eas.imode == EA_D) cpu->dcycles += 2;
     } else cpu->result.b[0] = 0x00;
 }
-void _OP_scc4(const OP *ope) {
+void _OP_scc4(CPU30 *c30, const OP *ope) {
     if (!cpu->SR.C) {
-        cpu->result.b[0] = 0xFF; // if (ope->eas.imode == EA_D) System.dcycles += 2;
+        cpu->result.b[0] = 0xFF; // if (ope->eas.imode == EA_D) cpu->dcycles += 2;
     } else cpu->result.b[0] = 0x00;
 }
-void _OP_scc5(const OP *ope) {
+void _OP_scc5(CPU30 *c30, const OP *ope) {
     if (cpu->SR.C) {
-        cpu->result.b[0] = 0xFF; // if (ope->eas.imode == EA_D) System.dcycles += 2;
+        cpu->result.b[0] = 0xFF; // if (ope->eas.imode == EA_D) cpu->dcycles += 2;
     } else cpu->result.b[0] = 0x00;
 }
-void _OP_scc6(const OP *ope) {
+void _OP_scc6(CPU30 *c30, const OP *ope) {
     if (!cpu->SR.Z) {
-        cpu->result.b[0] = 0xFF; // if (ope->eas.imode == EA_D) System.dcycles += 2;
+        cpu->result.b[0] = 0xFF; // if (ope->eas.imode == EA_D) cpu->dcycles += 2;
     } else cpu->result.b[0] = 0x00;
 }
-void _OP_scc7(const OP *ope) {
+void _OP_scc7(CPU30 *c30, const OP *ope) {
     if (cpu->SR.Z) {
-        cpu->result.b[0] = 0xFF; // if (ope->eas.imode == EA_D) System.dcycles += 2;
+        cpu->result.b[0] = 0xFF; // if (ope->eas.imode == EA_D) cpu->dcycles += 2;
     } else cpu->result.b[0] = 0x00;
 }
-void _OP_scc8(const OP *ope) {
+void _OP_scc8(CPU30 *c30, const OP *ope) {
     if (!cpu->SR.V) {
-        cpu->result.b[0] = 0xFF; // if (ope->eas.imode == EA_D) System.dcycles += 2;
+        cpu->result.b[0] = 0xFF; // if (ope->eas.imode == EA_D) cpu->dcycles += 2;
     } else cpu->result.b[0] = 0x00;
 }
-void _OP_scc9(const OP *ope) {
+void _OP_scc9(CPU30 *c30, const OP *ope) {
     if (cpu->SR.V) {
-        cpu->result.b[0] = 0xFF; // if (ope->eas.imode == EA_D) System.dcycles += 2;
+        cpu->result.b[0] = 0xFF; // if (ope->eas.imode == EA_D) cpu->dcycles += 2;
     } else cpu->result.b[0] = 0x00;
 }
-void _OP_sccA(const OP *ope) {
+void _OP_sccA(CPU30 *c30, const OP *ope) {
     if (!cpu->SR.N) {
-        cpu->result.b[0] = 0xFF; // if (ope->eas.imode == EA_D) System.dcycles += 2;
+        cpu->result.b[0] = 0xFF; // if (ope->eas.imode == EA_D) cpu->dcycles += 2;
     } else cpu->result.b[0] = 0x00;
 }
-void _OP_sccB(const OP *ope) {
+void _OP_sccB(CPU30 *c30, const OP *ope) {
     if (cpu->SR.N) {
-        cpu->result.b[0] = 0xFF; // if (ope->eas.imode == EA_D) System.dcycles += 2;
+        cpu->result.b[0] = 0xFF; // if (ope->eas.imode == EA_D) cpu->dcycles += 2;
     } else cpu->result.b[0] = 0x00;
 }
-void _OP_sccC(const OP *ope) {
+void _OP_sccC(CPU30 *c30, const OP *ope) {
     if ((cpu->SR.N && cpu->SR.V) || (!cpu->SR.N && !cpu->SR.V)) {
-        cpu->result.b[0] = 0xFF; // if (ope->eas.imode == EA_D) System.dcycles += 2;
+        cpu->result.b[0] = 0xFF; // if (ope->eas.imode == EA_D) cpu->dcycles += 2;
     } else cpu->result.b[0] = 0x00;
 }
-void _OP_sccD(const OP *ope) {
+void _OP_sccD(CPU30 *c30, const OP *ope) {
     if ((cpu->SR.N && !cpu->SR.V) || (!cpu->SR.N && cpu->SR.V)) {
-        cpu->result.b[0] = 0xFF; // if (ope->eas.imode == EA_D) System.dcycles += 2;
+        cpu->result.b[0] = 0xFF; // if (ope->eas.imode == EA_D) cpu->dcycles += 2;
     } else cpu->result.b[0] = 0x00;
 }
-void _OP_sccE(const OP *ope) {
+void _OP_sccE(CPU30 *c30, const OP *ope) {
     if ((cpu->SR.N && cpu->SR.V && !cpu->SR.Z) || (!cpu->SR.N && !cpu->SR.V && !cpu->SR.Z)) {
-        cpu->result.b[0] = 0xFF; // if (ope->eas.imode == EA_D) System.dcycles += 2;
+        cpu->result.b[0] = 0xFF; // if (ope->eas.imode == EA_D) cpu->dcycles += 2;
     } else cpu->result.b[0] = 0x00;
 }
-void _OP_sccF(const OP *ope) {
+void _OP_sccF(CPU30 *c30, const OP *ope) {
     if ((cpu->SR.N && !cpu->SR.V) || (!cpu->SR.N && cpu->SR.V) || cpu->SR.Z) {
-        cpu->result.b[0] = 0xFF; // if (ope->eas.imode == EA_D) System.dcycles += 2;
+        cpu->result.b[0] = 0xFF; // if (ope->eas.imode == EA_D) cpu->dcycles += 2;
     } else cpu->result.b[0] = 0x00;
 }
 // BCC
-void _OP_bcc0(const OP *ope) {
-    cpu->PC = cpu->s.addr.l; System.dcycles += 6;
+void _OP_bcc0(CPU30 *c30, const OP *ope) {
+    cpu->PC = cpu->s.addr.l; cpu->dcycles += 6;
 }
-void _OP_bcc1(const OP *ope) {
-    if (cpu->s.data.b[1] != 0x00) System.dcycles += 8; else System.dcycles += 4;
+void _OP_bcc1(CPU30 *c30, const OP *ope) {
+    if (cpu->s.data.b[1] != 0x00) cpu->dcycles += 8; else cpu->dcycles += 4;
 }
-static void _OP_bcc2(const OP *ope) {
+static void _OP_bcc2(CPU30 *c30, const OP *ope) {
     if (!cpu->SR.C && !cpu->SR.Z) {
-        cpu->PC = cpu->s.addr.l; System.dcycles += 6;
-    } else if (cpu->s.data.b[1] != 0x00) System.dcycles += 8; else System.dcycles += 4;
+        cpu->PC = cpu->s.addr.l; cpu->dcycles += 6;
+    } else if (cpu->s.data.b[1] != 0x00) cpu->dcycles += 8; else cpu->dcycles += 4;
 }
-static void _OP_bcc3(const OP *ope) {
+static void _OP_bcc3(CPU30 *c30, const OP *ope) {
     if (cpu->SR.C || cpu->SR.Z) {
-        cpu->PC = cpu->s.addr.l; System.dcycles += 6;
-    } else if (cpu->s.data.b[1] != 0x00) System.dcycles += 8; else System.dcycles += 4;
+        cpu->PC = cpu->s.addr.l; cpu->dcycles += 6;
+    } else if (cpu->s.data.b[1] != 0x00) cpu->dcycles += 8; else cpu->dcycles += 4;
 }
-static void _OP_bcc4(const OP *ope) {
+static void _OP_bcc4(CPU30 *c30, const OP *ope) {
     if (!cpu->SR.C) {
-        cpu->PC = cpu->s.addr.l; System.dcycles += 6;
-    } else if (cpu->s.data.b[1] != 0x00) System.dcycles += 8; else System.dcycles += 4;
+        cpu->PC = cpu->s.addr.l; cpu->dcycles += 6;
+    } else if (cpu->s.data.b[1] != 0x00) cpu->dcycles += 8; else cpu->dcycles += 4;
 }
-static void _OP_bcc5(const OP *ope) {
+static void _OP_bcc5(CPU30 *c30, const OP *ope) {
     if (cpu->SR.C) {
-        cpu->PC = cpu->s.addr.l; System.dcycles += 6;
-    } else if (cpu->s.data.b[1] != 0x00) System.dcycles += 8; else System.dcycles += 4;
+        cpu->PC = cpu->s.addr.l; cpu->dcycles += 6;
+    } else if (cpu->s.data.b[1] != 0x00) cpu->dcycles += 8; else cpu->dcycles += 4;
 }
-static void _OP_bcc6(const OP *ope) {
+static void _OP_bcc6(CPU30 *c30, const OP *ope) {
     if (!cpu->SR.Z) {
-        cpu->PC = cpu->s.addr.l; System.dcycles += 6;
-    } else if (cpu->s.data.b[1] != 0x00) System.dcycles += 8; else System.dcycles += 4;
+        cpu->PC = cpu->s.addr.l; cpu->dcycles += 6;
+    } else if (cpu->s.data.b[1] != 0x00) cpu->dcycles += 8; else cpu->dcycles += 4;
 }
-static void _OP_bcc7(const OP *ope) {
+static void _OP_bcc7(CPU30 *c30, const OP *ope) {
     if (cpu->SR.Z) {
-        cpu->PC = cpu->s.addr.l; System.dcycles += 6;
-    } else if (cpu->s.data.b[1] != 0x00) System.dcycles += 8; else System.dcycles += 4;
+        cpu->PC = cpu->s.addr.l; cpu->dcycles += 6;
+    } else if (cpu->s.data.b[1] != 0x00) cpu->dcycles += 8; else cpu->dcycles += 4;
 }
-static void _OP_bcc8(const OP *ope) {
+static void _OP_bcc8(CPU30 *c30, const OP *ope) {
     if (!cpu->SR.V) {
-        cpu->PC = cpu->s.addr.l; System.dcycles += 6;
-    } else if (cpu->s.data.b[1] != 0x00) System.dcycles += 8; else System.dcycles += 4;
+        cpu->PC = cpu->s.addr.l; cpu->dcycles += 6;
+    } else if (cpu->s.data.b[1] != 0x00) cpu->dcycles += 8; else cpu->dcycles += 4;
 }
-static void _OP_bcc9(const OP *ope) {
+static void _OP_bcc9(CPU30 *c30, const OP *ope) {
     if (cpu->SR.V) {
-        cpu->PC = cpu->s.addr.l; System.dcycles += 6;
-    } else if (cpu->s.data.b[1] != 0x00) System.dcycles += 8; else System.dcycles += 4;
+        cpu->PC = cpu->s.addr.l; cpu->dcycles += 6;
+    } else if (cpu->s.data.b[1] != 0x00) cpu->dcycles += 8; else cpu->dcycles += 4;
 }
-static void _OP_bccA(const OP *ope) {
+static void _OP_bccA(CPU30 *c30, const OP *ope) {
     if (!cpu->SR.N) {
-        cpu->PC = cpu->s.addr.l; System.dcycles += 6;
-    } else if (cpu->s.data.b[1] != 0x00) System.dcycles += 8; else System.dcycles += 4;
+        cpu->PC = cpu->s.addr.l; cpu->dcycles += 6;
+    } else if (cpu->s.data.b[1] != 0x00) cpu->dcycles += 8; else cpu->dcycles += 4;
 }
-static void _OP_bccB(const OP *ope) {
+static void _OP_bccB(CPU30 *c30, const OP *ope) {
     if (cpu->SR.N) {
-        cpu->PC = cpu->s.addr.l; System.dcycles += 6;
-    } else if (cpu->s.data.b[1] != 0x00) System.dcycles += 8; else System.dcycles += 4;
+        cpu->PC = cpu->s.addr.l; cpu->dcycles += 6;
+    } else if (cpu->s.data.b[1] != 0x00) cpu->dcycles += 8; else cpu->dcycles += 4;
 }
-static void _OP_bccC(const OP *ope) {
+static void _OP_bccC(CPU30 *c30, const OP *ope) {
     if ((cpu->SR.N && cpu->SR.V) || (!cpu->SR.N && !cpu->SR.V)) {
-        cpu->PC = cpu->s.addr.l; System.dcycles += 6;
-    } else if (cpu->s.data.b[1] != 0x00) System.dcycles += 8; else System.dcycles += 4;
+        cpu->PC = cpu->s.addr.l; cpu->dcycles += 6;
+    } else if (cpu->s.data.b[1] != 0x00) cpu->dcycles += 8; else cpu->dcycles += 4;
 }
-static void _OP_bccD(const OP *ope) {
+static void _OP_bccD(CPU30 *c30, const OP *ope) {
     if ((cpu->SR.N && !cpu->SR.V) || (!cpu->SR.N && cpu->SR.V)) {
-        cpu->PC = cpu->s.addr.l; System.dcycles += 6;
-    } else if (cpu->s.data.b[1] != 0x00) System.dcycles += 8; else System.dcycles += 4;
+        cpu->PC = cpu->s.addr.l; cpu->dcycles += 6;
+    } else if (cpu->s.data.b[1] != 0x00) cpu->dcycles += 8; else cpu->dcycles += 4;
 }
-static void _OP_bccE(const OP *ope) {
+static void _OP_bccE(CPU30 *c30, const OP *ope) {
     if ((cpu->SR.N && cpu->SR.V && !cpu->SR.Z) || (!cpu->SR.N && !cpu->SR.V && !cpu->SR.Z)) {
-        cpu->PC = cpu->s.addr.l; System.dcycles += 6;
-    } else if (cpu->s.data.b[1] != 0x00) System.dcycles += 8; else System.dcycles += 4;
+        cpu->PC = cpu->s.addr.l; cpu->dcycles += 6;
+    } else if (cpu->s.data.b[1] != 0x00) cpu->dcycles += 8; else cpu->dcycles += 4;
 }
-static void _OP_bccF(const OP *ope) {
+static void _OP_bccF(CPU30 *c30, const OP *ope) {
     if ((cpu->SR.N && !cpu->SR.V) || (!cpu->SR.N && cpu->SR.V) || cpu->SR.Z) {
-        cpu->PC = cpu->s.addr.l; System.dcycles += 6;
-    } else if (cpu->s.data.b[1] != 0x00) System.dcycles += 8; else System.dcycles += 4;
+        cpu->PC = cpu->s.addr.l; cpu->dcycles += 6;
+    } else if (cpu->s.data.b[1] != 0x00) cpu->dcycles += 8; else cpu->dcycles += 4;
 }
 // BRA
-static void _OP_bra(const OP *ope) {
+static void _OP_bra(CPU30 *c30, const OP *ope) {
     cpu->PC = cpu->s.addr.l;
 }
 // BSR
-static void _OP_bsr(const OP *ope) {
+static void _OP_bsr(CPU30 *c30, const OP *ope) {
     DEC4SP;
     PUSHL(cpu->PC);
-    if (System.bus != BUS_OK)
+    if (cpu->bus != BUS_OK)
         return;
     cpu->PC = cpu->s.addr.l;
 }
@@ -2046,23 +2163,23 @@ static void _OP_bsr(const OP *ope) {
 // then the classic operation is called (same cycles, same result).
 // cpu->s.data initially holds the sign-extended 8-bit displacement (eas.imm).
 //
-static inline void q_ea_bcc(void) {
+static inline void q_ea_bcc(CPU30 *c30) {
     EAV *v = &cpu->s;
     v->addr.l = cpu->PC;
     if (v->data.b[0] == 0x00) {                             // word displacement
-        fetchOp((BYTE *) &v->data.w[0]);
+        fetchOp(c30, (BYTE *) &v->data.w[0]);
         v->data.sl = (SWORD)(v->data.w[0]);
-        if (System.bus != BUS_OK) return;
+        if (cpu->bus != BUS_OK) return;
     } else if (v->data.b[0] == 0xFF) {                      // long displacement
-        fetchOp((BYTE *) &v->data.w[1]);
-        if (System.bus != BUS_OK) return;
-        fetchOp((BYTE *) &v->data.w[0]);
-        if (System.bus != BUS_OK) return;
+        fetchOp(c30, (BYTE *) &v->data.w[1]);
+        if (cpu->bus != BUS_OK) return;
+        fetchOp(c30, (BYTE *) &v->data.w[0]);
+        if (cpu->bus != BUS_OK) return;
     }
     v->addr.l += v->data.l;                                 // with sign extension
 }
 #define QOP_BCC(qname, opname) \
-    void qname(const OP *ope) { q_ea_bcc(); if (System.bus != BUS_OK) return; opname(ope); }
+    void qname(CPU30 *c30, const OP *ope) { q_ea_bcc(c30); if (cpu->bus != BUS_OK) return; opname(c30, ope); }
 QOP_BCC(_QOP_bra,  _OP_bra)
 QOP_BCC(_QOP_bsr,  _OP_bsr)
 QOP_BCC(_QOP_bcc2, _OP_bcc2)
@@ -2084,7 +2201,7 @@ QOP_BCC(_QOP_bccF, _OP_bccF)
 // MOVEQ #,Dn
 
 // DIVSUL
-void _OP_divsul(const OP *ope) {
+void _OP_divsul(CPU30 *c30, const OP *ope) {
     BYTE dr = cpu->s.data.w[0] & 0x0007;
     BYTE dq = (cpu->s.data.w[0] >> 12) & 0x0007;
     bool sz = (cpu->s.data.w[0] & 0x0400);
@@ -2093,7 +2210,7 @@ void _OP_divsul(const OP *ope) {
         cpu->vector = 5;
         return;
     }
-    System.dcycles += 20;
+    cpu->dcycles += 20;
     uint64_t quotient = 0L;
     uint64_t remainder = 0L;
     if (sz) {       // 64 bits
@@ -2144,13 +2261,13 @@ void _OP_divsul(const OP *ope) {
     cpu->SR.V = 0;
 }
 // DIVS
-void _OP_divs(const OP *ope) {
+void _OP_divs(CPU30 *c30, const OP *ope) {
     cpu->SR.C = 0;
     if (cpu->s.data.w[0] == 0) {
         cpu->vector = 5;
         return;
     }
-    System.dcycles += 16;
+    cpu->dcycles += 16;
     
     int32_t divisor = (int32_t)(cpu->d.data.sl);
     int32_t dividend = (int32_t)(cpu->s.data.sw[0]);
@@ -2174,13 +2291,13 @@ void _OP_divs(const OP *ope) {
     cpu->SR.V = 0;
 }
 // DIVU
-void _OP_divu(const OP *ope) {
+void _OP_divu(CPU30 *c30, const OP *ope) {
     cpu->SR.C = 0;
     if (cpu->s.data.w[0] == 0) {
         cpu->vector = 5;
         return;
     }
-    System.dcycles += 16;
+    cpu->dcycles += 16;
 
     uint32_t divisor = (uint32_t)(cpu->d.data.l);
     uint32_t dividend = (uint32_t)(cpu->s.data.w[0]);
@@ -2199,13 +2316,13 @@ void _OP_divu(const OP *ope) {
     cpu->SR.V = 0;
 }
 // MULSUL
-void _OP_mulsul(const OP *ope) {
+void _OP_mulsul(CPU30 *c30, const OP *ope) {
     BYTE dh = cpu->s.data.w[0] & 0x0007;
     BYTE dl = (cpu->s.data.w[0] >> 12) & 0x0007;
     bool sz = (cpu->s.data.w[0] & 0x0400) != 0;
     
     cpu->SR.C = 0;
-    System.dcycles += 30;
+    cpu->dcycles += 30;
     if ((cpu->s.data.w[0] & 0x0800) == 0) {  // unsigned
         uint64_t a = (uint64_t)(cpu->d.data.l);
         uint64_t b = (uint64_t)(cpu->R[dl].l);
@@ -2239,45 +2356,45 @@ void _OP_mulsul(const OP *ope) {
             cpu->R[dl].l = (DWORD)(prod & 0xFFFFFFFFL);
         }
     }
-    System.dcycles += 16;
+    cpu->dcycles += 16;
 }
 // MULU
-void _OP_mulu(const OP *ope) {
+void _OP_mulu(CPU30 *c30, const OP *ope) {
     cpu->result.l = ((DWORD)(cpu->s.data.w[0])) * ((DWORD)(cpu->d.data.w[0]));
     cpu->SR.Z = RZL;
     cpu->SR.N = RL;
     cpu->SR.V = 0;
     cpu->SR.C = 0;
-    System.dcycles += 16;
+    cpu->dcycles += 16;
 }
 // MULS
-void _OP_muls(const OP *ope) {
+void _OP_muls(CPU30 *c30, const OP *ope) {
     cpu->result.sl = ((SDWORD)(cpu->s.data.sw[0])) * ((SDWORD)(cpu->d.data.sw[0]));
     cpu->SR.Z = RZL;
     cpu->SR.N = RL;
     cpu->SR.V = 0;
     cpu->SR.C = 0;
     
-    System.dcycles += 16;
+    cpu->dcycles += 16;
 }
 // EXG An,An
-void _OP_exgaa(const OP *ope) {
+void _OP_exgaa(CPU30 *c30, const OP *ope) {
     cpu->R[ope->eas.reg].l = cpu->d.data.l;
     cpu->result.l = cpu->s.data.l;
 }
 // EXG An,Dn
-void _OP_exgad(const OP *ope) {
+void _OP_exgad(CPU30 *c30, const OP *ope) {
     cpu->R[ope->eas.reg].l = cpu->d.data.l;
     cpu->result.l = cpu->s.data.l;
 }
 // EXG Dn,Dn
-void _OP_exgdd(const OP *ope) {
+void _OP_exgdd(CPU30 *c30, const OP *ope) {
     cpu->R[ope->eas.reg].l = cpu->d.data.l;
     cpu->result.l = cpu->s.data.l;
 }
 
 // ASL #,Dn
-void _OP_asl(const OP *ope) {
+void _OP_asl(CPU30 *c30, const OP *ope) {
     cpu->s.data.b[0] &= 0x3F;
     cpu->SR.C = 0;
     cpu->SR.V = 0;
@@ -2322,7 +2439,7 @@ void _OP_asl(const OP *ope) {
     }
 }
 // ASR
-void _OP_asr(const OP *ope) {
+void _OP_asr(CPU30 *c30, const OP *ope) {
     cpu->s.data.b[0] &= 0x3F;
     cpu->SR.C = 0;
     cpu->SR.V = 0;
@@ -2361,7 +2478,7 @@ void _OP_asr(const OP *ope) {
     }
 }
 
-void _OP_lsl(const OP *ope) {
+void _OP_lsl(CPU30 *c30, const OP *ope) {
     cpu->s.data.b[0] &= 0x3F;
     cpu->SR.C = 0;
     cpu->SR.V = 0;
@@ -2400,7 +2517,7 @@ void _OP_lsl(const OP *ope) {
     }
 }
 
-void _OP_lsr(const OP *ope) {
+void _OP_lsr(CPU30 *c30, const OP *ope) {
     cpu->s.data.b[0] &= 0x3F;
     cpu->SR.C = 0;
     cpu->SR.V = 0;
@@ -2439,7 +2556,7 @@ void _OP_lsr(const OP *ope) {
     }
 }
 
-void _OP_roxl(const OP *ope) { // seen with hp vue & netbsd
+void _OP_roxl(CPU30 *c30, const OP *ope) { // seen with hp vue & netbsd
     cpu->s.data.b[0] &= 0x3F;
     cpu->SR.V = 0;
 
@@ -2478,7 +2595,7 @@ void _OP_roxl(const OP *ope) { // seen with hp vue & netbsd
     cpu->SR.C = cpu->SR.X;
 }
 
-void _OP_roxr(const OP *ope) {     // sometimes used do it !
+void _OP_roxr(CPU30 *c30, const OP *ope) {     // sometimes used do it !
     cpu->s.data.b[0] &= 0x3F;
     cpu->SR.V = 0;
     cpu->result.l = cpu->d.data.l;
@@ -2516,7 +2633,7 @@ void _OP_roxr(const OP *ope) {     // sometimes used do it !
     cpu->SR.C = cpu->SR.X;
 }
 
-void _OP_rol(const OP *ope) {
+void _OP_rol(CPU30 *c30, const OP *ope) {
     cpu->s.data.b[0] &= 0x3F;
     cpu->SR.C = 0;
     cpu->SR.V = 0;
@@ -2555,7 +2672,7 @@ void _OP_rol(const OP *ope) {
     }
 }
 
-void _OP_ror(const OP *ope) {
+void _OP_ror(CPU30 *c30, const OP *ope) {
     cpu->s.data.b[0] &= 0x3F;
     cpu->SR.C = 0;
     cpu->SR.V = 0;
@@ -2594,7 +2711,7 @@ void _OP_ror(const OP *ope) {
     }
 }
 // ASL Ea
-void _OP_aslm(const OP *ope) {
+void _OP_aslm(CPU30 *c30, const OP *ope) {
     cpu->SR.C = (cpu->s.data.w[0] & 0x8000) ? 1 : 0;
     cpu->result.w[0] = cpu->s.data.w[0] << 1;
     cpu->SR.X = cpu->SR.C;
@@ -2603,7 +2720,7 @@ void _OP_aslm(const OP *ope) {
     cpu->SR.V = (cpu->SR.C != cpu->SR.N);
 }
 // ASR Ea
-void _OP_asrm(const OP *ope) {
+void _OP_asrm(CPU30 *c30, const OP *ope) {
     cpu->SR.C = (cpu->s.data.w[0] & 0x0001) ? 1 : 0;
     cpu->result.sw[0] = cpu->s.data.sw[0] >> 1;
     cpu->SR.X = cpu->SR.C;
@@ -2612,7 +2729,7 @@ void _OP_asrm(const OP *ope) {
     cpu->SR.V = 0;
 }
 // LSL Ea
-void _OP_lslm(const OP *ope) {
+void _OP_lslm(CPU30 *c30, const OP *ope) {
     cpu->SR.C = (cpu->s.data.w[0] & 0x8000) ? 1 : 0;
     cpu->result.w[0] = (cpu->s.data.w[0] << 1);
     cpu->SR.X = cpu->SR.C;
@@ -2621,7 +2738,7 @@ void _OP_lslm(const OP *ope) {
     cpu->SR.V = 0;
 }
 // LSR Ea
-void _OP_lsrm(const OP *ope) {
+void _OP_lsrm(CPU30 *c30, const OP *ope) {
     cpu->SR.C = (cpu->s.data.w[0] & 0x0001) ? 1 : 0;
     cpu->result.w[0] = (cpu->s.data.w[0] >> 1); // & 0x7FFF;
     cpu->SR.X = cpu->SR.C;
@@ -2630,7 +2747,7 @@ void _OP_lsrm(const OP *ope) {
     cpu->SR.V = 0;
 }
 // ROXL Ea
-void _OP_roxlm(const OP *ope) {
+void _OP_roxlm(CPU30 *c30, const OP *ope) {
     cpu->SR.C = (cpu->s.data.w[0] & 0x8000) ? 1 : 0;
     cpu->result.w[0] = (cpu->s.data.w[0] << 1) | (cpu->SR.X ? 1 : 0);
     cpu->SR.X = cpu->SR.C;
@@ -2639,7 +2756,7 @@ void _OP_roxlm(const OP *ope) {
     cpu->SR.V = 0;
 }
 // ROXR Ea
-void _OP_roxrm(const OP *ope) {
+void _OP_roxrm(CPU30 *c30, const OP *ope) {
     cpu->SR.C = (cpu->s.data.w[0] & 0x0001) ? 1 : 0;
     cpu->result.w[0] = (cpu->s.data.w[0] >> 1) | (cpu->SR.X ? 0x8000 : 0x0000);
     cpu->SR.X = cpu->SR.C;
@@ -2648,7 +2765,7 @@ void _OP_roxrm(const OP *ope) {
     cpu->SR.V = 0;
 }
 // ROL Ea
-void _OP_rolm(const OP *ope) {
+void _OP_rolm(CPU30 *c30, const OP *ope) {
     cpu->SR.C = (cpu->s.data.w[0] & 0x8000) ? 1 : 0;
     cpu->result.w[0] = (cpu->s.data.w[0] << 1) | (cpu->SR.C ? 1 : 0);
     cpu->SR.Z = RZW;
@@ -2656,7 +2773,7 @@ void _OP_rolm(const OP *ope) {
     cpu->SR.V = 0;
 }
 // ROR Ea
-void _OP_rorm(const OP *ope) {
+void _OP_rorm(CPU30 *c30, const OP *ope) {
     cpu->SR.C = (cpu->s.data.w[0] & 0x0001) ? 1 : 0;
     cpu->result.w[0] = (cpu->s.data.w[0] >> 1) | (cpu->SR.C ? 0x8000 : 0x0000);
     cpu->SR.Z = RZW;
@@ -2665,7 +2782,7 @@ void _OP_rorm(const OP *ope) {
 }
 
 // NIL op
-void _OP_nil(const OP *ope) {
+void _OP_nil(CPU30 *c30, const OP *ope) {
 }
 
 
@@ -2686,30 +2803,30 @@ void _OP_nil(const OP *ope) {
 //
 
 #define QG1(SN, SM) \
-static void _QG1_##SN(const OP *op) { \
+static void _QG1_##SN(CPU30 *c30, const OP *op) { \
     if (SM != EA_NONE) { \
-        ea30_do(SM, &op->eas, &cpu->s, !(cpu->wead), op->reas); \
-        if (System.bus != BUS_OK) return; \
+        ea30_do(c30, SM, &op->eas, &cpu->s, !(cpu->wead), op->reas); \
+        if (cpu->bus != BUS_OK) return; \
     } \
-    op->gop(op); \
-    if (System.bus != BUS_OK) return; \
+    op->gop(c30, op); \
+    if (cpu->bus != BUS_OK) return; \
     if (cpu->vector != 0) return; \
-    if (cpu->wead) ea30_write(SM, &op->eas, &cpu->s); \
+    if (cpu->wead) ea30_write(c30, SM, &op->eas, &cpu->s); \
 }
 #define QG2(SN, DN, SM, DM) \
-static void _QG2_##SN##_##DN(const OP *op) { \
+static void _QG2_##SN##_##DN(CPU30 *c30, const OP *op) { \
     if (SM != EA_NONE) { \
-        ea30_do(SM, &op->eas, &cpu->s, true, op->reas); \
-        if (System.bus != BUS_OK) return; \
+        ea30_do(c30, SM, &op->eas, &cpu->s, true, op->reas); \
+        if (cpu->bus != BUS_OK) return; \
     } \
     if (DM != EA_NONE) { \
-        ea30_do(DM, &op->ead, &cpu->d, !(cpu->wead), op->read); \
-        if (System.bus != BUS_OK) return; \
+        ea30_do(c30, DM, &op->ead, &cpu->d, !(cpu->wead), op->read); \
+        if (cpu->bus != BUS_OK) return; \
     } \
-    op->gop(op); \
-    if (System.bus != BUS_OK) return; \
+    op->gop(c30, op); \
+    if (cpu->bus != BUS_OK) return; \
     if (cpu->vector != 0) return; \
-    if (cpu->wead) ea30_write(DM, &op->ead, &cpu->d); \
+    if (cpu->wead) ea30_write(c30, DM, &op->ead, &cpu->d); \
 }
 
 QG1(NONE, EA_NONE)

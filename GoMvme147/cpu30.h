@@ -9,6 +9,7 @@
 #define CPU30_H
 
 #include "types.h"
+#include "bus.h"
 
 #include <fenv.h>
 
@@ -181,7 +182,7 @@ typedef struct EAV {
 struct OP;
 struct OPP0;
 
-typedef void (*Top68k)(const struct OP *);
+typedef void (*Top68k)(CPU30 *, const struct OP *);
 
 
 //
@@ -278,6 +279,26 @@ typedef union {
 } P30RPR;
 
 //
+// s89: interrupt input of one CPU, the only interrupt state the CPU loop reads. Written by
+// the board: `changed` through Io_IrqChanged() (a source, a mask, a level or a vector
+// changed), level and vector by Io_Interrupt() when the CPU looks at its input.
+// Per CPU: with several CPUs the board chooses which one to interrupt.
+//
+typedef struct CPU_IRQ {
+    // s89b: the three states tested before every instruction are read as one 32-bit word
+    union {
+        DWORD   attention;                      // != 0: the CPU must look at its input
+        struct {
+            bool changed;                       // level / vector to be recomputed by Io_Interrupt()
+            BYTE level;                         // IPL lines (0 = no interrupt pending)
+            BYTE last;                          // level seen at the previous instruction (edge of level 7)
+            BYTE unused;                        // always 0
+        };
+    };
+    BYTE        vector;                         // vector supplied by the IACK cycle
+} CPU_IRQ;
+
+//
 // MC68000 data struct
 //
 typedef struct MC680x0 {
@@ -310,8 +331,7 @@ typedef struct MC680x0 {
     BYTE        SSP;                            // current S state with M for 20
     BYTE        lastVector;                        // last exception vector
     DWORD       excCount;                          // exceptions taken (debugger: stop on vector)
-    BYTE        I210;                            // interrupt input
-    BYTE        newI210;                        // interrupt input
+    CPU_IRQ     irq;                            // interrupt input (s89), kept by a CPU reset
     BYTE        fc;                             // fc code
     BYTE        reset;                            // output reset line
 
@@ -434,6 +454,11 @@ typedef struct MC680x0 {
     BYTE        desassOne;
     
     bool        readyAlt;
+    // s92 (SMP step 1): bus access state and cycle count of the current instruction, ex SYSTEM
+    SDWORD      dcycles;                        // cycles of the current "instruction"
+    BUS_STATE   bus;                            // result of the last bus access (bus error & all)
+    DWORD       lastMEM;                        // address and type of the access of the last fault
+    BYTE        lastRW;
     
 } MC680x0;
 
@@ -443,13 +468,20 @@ typedef struct MC680x0 {
 // cpu30_decode.c
 void Cpu30_InitOps(void);                       // tables __ops, __opsf_0, __opsp_0 (once)
 // cpu30_exec.c
-void Cpu30_Reset(void);
-int Cpu30_DoOp(void);                           // one instruction (single step, debug)
-void Cpu30_RunFor(int64_t cycles);              // main loop
-void Cpu30_RunForDebug(int64_t cycles);         // same loop with the debugger hooks (debugger.c)
+void Cpu30_Reset(CPU30 *c30);
+int Cpu30_DoOp(CPU30 *c30);                           // one instruction (single step, debug)
+#ifdef CPU30_MT                                               // s98: cpu30_mt.c, renamed Cpu30_xxx_mt (see smp.h)
+struct SMP_MT;
+void Cpu30_RunFor(CPU30 *c30, int64_t cycles, struct SMP_MT *mt);
+void Cpu30_RunSecondary(CPU30 *c30, uint64_t cycles, const bool *run, struct SMP_MT *mt);
+#else
+void Cpu30_RunFor(CPU30 *c30, int64_t cycles);              // main loop
+bool Cpu30_RunSecondary(CPU30 *c30, uint64_t cycles, const bool *run, bool debug);  // s95: turn of a secondary CPU (smp.c)
+#endif
+bool Cpu30_RunForDebug(CPU30 *c30, int64_t cycles);         // same loop with the debugger hooks (debugger.c)
 extern const char *(*Disasm_Symbol)(DWORD addr, BYTE fc, DWORD *off);   // cpu30_disasm.c: symbol hook
 // cpu30_ops.c
-void Cpu30_UpdateSSP(void);                     // A7 according to S and M
+void Cpu30_UpdateSSP(CPU30 *c30);                     // A7 according to S and M
 // cpu30_debug.c
 void Cpu30_DumpRam(void);
 // cpu30_disasm.c

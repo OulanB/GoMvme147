@@ -30,7 +30,7 @@ void VmeRajSlaveVect(void) {
     System.Io.int_vector[IO_VME_IRQ5] = System.Io.Vme.slave_vect;
     System.Io.int_vector[IO_VME_IRQ6] = System.Io.Vme.slave_vect;
     System.Io.int_vector[IO_VME_IRQ7] = System.Io.Vme.slave_vect;
-    System.Io.irq_dirty = true;       // Io_Irq_Changed();
+    Io_IrqChanged();
 }
 
 void VmeChip_Write(WORD reg, BYTE data) {
@@ -92,7 +92,7 @@ void VmeChip_Write(WORD reg, BYTE data) {
             System.Io.int_enable[IO_VME_IRQ5] = (Vme->r.int_hand_mask.b & 0x20);
             System.Io.int_enable[IO_VME_IRQ6] = (Vme->r.int_hand_mask.b & 0x40);
             System.Io.int_enable[IO_VME_IRQ7] = (Vme->r.int_hand_mask.b & 0x80);
-            System.Io.irq_dirty = true;       // Io_Irq_Changed();
+            Io_IrqChanged();
             break;
         case 0x11:      // Utility Interrupt Mask Register
             Vme->r.utl_int_mask.b = data & 0xF8;
@@ -106,7 +106,7 @@ void VmeChip_Write(WORD reg, BYTE data) {
             System.Io.int_vector[IO_INT_SIGHP] = (Vme->r.utl_int_vect.b & 0xF8) |0x5;
             System.Io.int_vector[IO_INT_SYSFAIL] = (Vme->r.utl_int_vect.b & 0xF8) |0x6;
             System.Io.int_vector[IO_INT_WPBERR] = (Vme->r.utl_int_vect.b & 0xF8) |0x7;
-            System.Io.irq_dirty = true;       // Io_Irq_Changed();
+            Io_IrqChanged();
             break;
         case 0x13:      // Utility Interrupt Vector Register
             Vme->r.utl_int_vect.b &= 0x07;
@@ -162,7 +162,7 @@ void VmeChip_Write(WORD reg, BYTE data) {
             VME_DBG("gpcsr4 Gpcsr4 %02X\n", Vme->r.gpcsr4.b);
             break;
         default:
-            System.bus = BUS_ERROR;
+            Smp_Current->Cpu.bus = BUS_ERROR;
             break;
     }
 }
@@ -252,7 +252,7 @@ BYTE VmeChip_Read(WORD reg) {
     if ((reg & 0x3F) == 0x19)           // Bus Error Status Register: cleared by the read
         Vme->r.bus_err_stat.b = 0x00;
     if (!known)
-        System.bus = BUS_ERROR;
+        Smp_Current->Cpu.bus = BUS_ERROR;
     VME_DBG("%02X\n", data);
     return data;
 }

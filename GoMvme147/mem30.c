@@ -2,7 +2,7 @@
 //  mem30.c
 //  Mvme147
 //
-//  68030 memory accesses: page cache (pc30 / pc30w) and full paths
+//  68030 memory accesses: page cache (Mmu->rd / Mmu->wr) and full paths
 //  fetchOp30 / getData30 / putData30 (the inline fast paths are in mem30.h).
 //  (extracted from mc68030.c, reorganisation 2026-11-26)
 //
@@ -40,9 +40,7 @@
 
 BYTE *ReadPtrMEM30NOMMU(DWORD addr, DWORD len);     // bus.c
 
-PC30Entry pc30[PC30_ENTRIES];                // reads (inline fast path: mem30.h)
-PC30Entry pc30w[PC30_ENTRIES];               // writes (pages already written successfully)
-DWORD pc30_gen = 1;                 // 0: never valid
+// tables: c30->Mmu (CPU30_MMU, mmu30.h), one set per CPU
 
 #ifdef PAGE_CACHE30_STATS
 static unsigned long pc30_hit = 0, pc30_miss = 0, pc30_fill_ok = 0, pc30_flush = 0;
@@ -62,12 +60,12 @@ static void pc30_stats(void) {
 #define PC30_STAT(x)
 #endif
 
-void Mem30_CacheFlush(void) {
-    pc30_gen++;
-    if (pc30_gen == 0) {            // counter wrapped around: clear everything
-        memset(pc30, 0, sizeof(pc30));
-        memset(pc30w, 0, sizeof(pc30w));
-        pc30_gen = 1;
+void Mem30_CacheFlush(CPU30 *c30) {
+    Mmu->gen++;
+    if (Mmu->gen == 0) {            // counter wrapped around: clear everything
+        memset(Mmu->rd, 0, sizeof(Mmu->rd));
+        memset(Mmu->wr, 0, sizeof(Mmu->wr));
+        Mmu->gen = 1;
     }
     PC30_STAT(pc30_flush++);
 }
@@ -77,16 +75,16 @@ static inline PC30Entry *pc30_slot(PC30Entry *tab, DWORD la, BYTE fc) {
 }
 
 // host pointer if [la, la+s[ is inside a cached granule, NULL otherwise
-static inline BYTE *pc30_lookup(PC30Entry *tab, DWORD la, BYTE fc, BYTE s) {
+static inline BYTE *pc30_lookup(CPU30 *c30, PC30Entry *tab, DWORD la, BYTE fc, BYTE s) {
     PC30Entry *e = pc30_slot(tab, la, fc);
-    if ((e->gen == pc30_gen) && (e->tag == ((la & ~e->mask) | fc))) {
+    if ((e->gen == Mmu->gen) && (e->tag == ((la & ~e->mask) | fc))) {
         DWORD off = la & e->mask;
         if (off + s <= e->mask + 1) {
-            PC30_STAT(if (tab == pc30) pc30_hit++; else pc30w_hit++);
+            PC30_STAT(if (tab == Mmu->rd) pc30_hit++; else pc30w_hit++);
             return e->host + off;
         }
     }
-    PC30_STAT(if (tab == pc30) { pc30_miss++; pc30_stats(); } else pc30w_miss++);
+    PC30_STAT(if (tab == Mmu->rd) { pc30_miss++; pc30_stats(); } else pc30w_miss++);
     return NULL;
 }
 
@@ -104,32 +102,32 @@ static inline BYTE *pc30_lookup(PC30Entry *tab, DWORD la, BYTE fc, BYTE s) {
 
 // *flags: PC30_WATCH and / or PC30_VRAM of the entry found (granule >= 256 bytes: the flag
 // bits never overlap the address bits of the tag)
-static inline BYTE *pc30_lookup_w(PC30Entry *tab, DWORD la, BYTE fc, BYTE s, DWORD *flags) {
+static inline BYTE *pc30_lookup_w(CPU30 *c30, PC30Entry *tab, DWORD la, BYTE fc, BYTE s, DWORD *flags) {
     PC30Entry *e = pc30_slot(tab, la, fc);
     *flags = 0;
-    if (e->gen == pc30_gen) {
+    if (e->gen == Mmu->gen) {
         DWORD t = (la & ~e->mask) | fc;
         if ((e->tag & ~(DWORD)PC30_FLAGS) == t) {
             DWORD off = la & e->mask;
             if (off + s <= e->mask + 1) {
-                PC30_STAT(if (tab == pc30) pc30_hit++; else pc30w_hit++);
+                PC30_STAT(if (tab == Mmu->rd) pc30_hit++; else pc30w_hit++);
                 *flags = e->tag & PC30_FLAGS;
                 return e->host + off;
             }
         }
     }
-    PC30_STAT(if (tab == pc30) { pc30_miss++; pc30_stats(); } else pc30w_miss++);
+    PC30_STAT(if (tab == Mmu->rd) { pc30_miss++; pc30_stats(); } else pc30w_miss++);
     return NULL;
 }
 
 // watchpoints changed: set / clear PC30_WATCH on the valid entries (no flush: a flush
 // would change the following accesses, and so the emulation)
-void Mem30_WatchUpdate(void) {
-    PC30Entry *tabs[2] = { pc30, pc30w };
+void Mem30_WatchUpdate(CPU30 *c30) {
+    PC30Entry *tabs[2] = { Mmu->rd, Mmu->wr };
     for (int k = 0; k < 2; k++) {
         for (int i = 0; i < PC30_ENTRIES; i++) {
             PC30Entry *e = &tabs[k][i];
-            if (e->gen != pc30_gen)
+            if (e->gen != Mmu->gen)
                 continue;
             DWORD la = e->tag & ~e->mask;
             if (dbg_watch_on && Dbg_WatchGranule(la, e->mask + 1))
@@ -147,14 +145,14 @@ void Mem30_WatchUpdate(void) {
 //    subsequent writes to the page no longer modify any descriptor
 //    (Mmu30_Translate only walks again if M = 0). RAM only.
 //
-static void pc30_fill(PC30Entry *tab, DWORD la, BYTE fc, bool write) {
+static void pc30_fill(CPU30 *c30, PC30Entry *tab, DWORD la, BYTE fc, bool write) {
     if ((fc != 1) && (fc != 2) && (fc != 5) && (fc != 6)) return;     // reserved spaces, CPU
     DWORD gran = PC30_GRAN;
     if ((cpu->TC.l & 0x80000000) && (cpu->pageSize < gran)) gran = cpu->pageSize;
     DWORD mask = gran - 1;
-    int sb = System.bus;
-    DWORD pa = Mmu30_FindTranslate(fc, la, write);    // ATC/TT hit or MMU off: no side effects
-    System.bus = sb;
+    int sb = cpu->bus;
+    DWORD pa = Mmu30_FindTranslate(c30, fc, la, write);    // ATC/TT hit or MMU off: no side effects
+    cpu->bus = sb;
     if (pa == 0xFFFFFFFF) return;
     pa &= ~mask;
     BYTE *host = ReadPtrMEM30NOMMU(pa, gran);
@@ -168,29 +166,29 @@ static void pc30_fill(PC30Entry *tab, DWORD la, BYTE fc, bool write) {
         e->tag |= PC30_VRAM;                        // framebuffer: Fb_Dirty set by putData30
     e->mask = mask;
     e->host = host;
-    e->gen  = pc30_gen;
+    e->gen  = Mmu->gen;
     PC30_STAT(pc30_fill_ok++);
 }
 
 #else
-void Mem30_CacheFlush(void) { }
-void Mem30_WatchUpdate(void) { }
+void Mem30_CacheFlush(CPU30 *c30) { }
+void Mem30_WatchUpdate(CPU30 *c30) { }
 #endif
 
-void putData30(BYTE *a, DWORD d, BYTE s) {
+void putData30(CPU30 *c30, BYTE *a, DWORD d, BYTE s) {
     cpu->ssw = (s == 1) ? 0x0110 : (s == 2) ? 0x0120 : 0x0100;          // data fault write size B, W or L
 #ifdef PAGE_CACHE30
     DWORD flags;
-    BYTE *h = pc30_lookup_w(pc30w, d, cpu->fc, s, &flags);
+    BYTE *h = pc30_lookup_w(c30, Mmu->wr, d, cpu->fc, s, &flags);
     if (h) {                                // same order as WriteMEM30NOMMU: a[0] = least significant byte
         if (flags & PC30_WATCH)
             Dbg_Watch(d, s, true, a);
-        System.bus = BUS_OK;
+        cpu->bus = BUS_OK;
         for (int i = s; i > 0; )
             h[--i] = *a++;
-        if (flags & PC30_VRAM)
-            Fb_Dirty = 1;
-        System.dcycles += 2;
+        if (flags & PC30_VRAM)              // s86: dirty granules of the VRAM written
+            Fb_MarkDirty((DWORD)(h - (System.ram + System.fbBase)), s);
+        cpu->dcycles += 2;
         return;
     }
 #endif
@@ -198,31 +196,31 @@ void putData30(BYTE *a, DWORD d, BYTE s) {
         Dbg_Watch(d, s, true, a);
     DWORD delta = cpu->pageSize - (d & cpu->pageMask);                  // page size
     if (delta >= s) {
-        WriteMEM30(a, d, s);
+        WriteMEM30(c30, a, d, s);
     } else {                                // use an example with s=4 and delta=1
-        WriteMEM30(a+s-delta, d, delta);            // at d there is one byte of MSB, so to be written at the end
-        if (System.bus == BUS_OK)                   // test is mandatory when a long write cross a page :(
-            WriteMEM30(a, d+delta, s-delta);        // ie delta = 1, s = 4, so at d+1 there are 3 bytes of LSB so to be written at start so a
+        WriteMEM30(c30, a+s-delta, d, delta);            // at d there is one byte of MSB, so to be written at the end
+        if (cpu->bus == BUS_OK)                   // test is mandatory when a long write cross a page :(
+            WriteMEM30(c30, a, d+delta, s-delta);        // ie delta = 1, s = 4, so at d+1 there are 3 bytes of LSB so to be written at start so a
     }
 #ifdef PAGE_CACHE30
-    if (System.bus == BUS_OK)
-        pc30_fill(pc30w, d, cpu->fc, true);
+    if (cpu->bus == BUS_OK)
+        pc30_fill(c30, Mmu->wr, d, cpu->fc, true);
 #endif
-    System.dcycles += 2;
+    cpu->dcycles += 2;
 }
 
-void getData30(BYTE *a, DWORD d, BYTE s) {
+void getData30(CPU30 *c30, BYTE *a, DWORD d, BYTE s) {
     cpu->ssw = (s == 1) ? 0x0150 : (s == 2) ? 0x0160 : 0x0140;         // data fault read
 #ifdef PAGE_CACHE30
     DWORD flags;
-    BYTE *h = pc30_lookup_w(pc30, d, cpu->fc, s, &flags);
+    BYTE *h = pc30_lookup_w(c30, Mmu->rd, d, cpu->fc, s, &flags);
     if (h) {                                // same order as ReadMEM30NOMMU: a[0] = least significant byte
         if (flags & PC30_WATCH)
             Dbg_Watch(d, s, false, NULL);
-        System.bus = BUS_OK;
+        cpu->bus = BUS_OK;
         for (int i = s; i > 0; )
             *a++ = h[--i];
-        System.dcycles += 2;
+        cpu->dcycles += 2;
         return;
     }
 #endif
@@ -230,28 +228,25 @@ void getData30(BYTE *a, DWORD d, BYTE s) {
         Dbg_Watch(d, s, false, NULL);
     DWORD delta = cpu->pageSize - (d & cpu->pageMask);                 // pages size
     if (delta >= s) {
-        ReadMEM30(a, d, s);
+        ReadMEM30(c30, a, d, s);
     } else {                                // use an example with s=4 and delta=1
-        ReadMEM30(a+s-delta, d, delta);         // at d there is one byte of MSB, so to be written at the end
-        if (System.bus == BUS_OK)               // test is mandatory when a long write cross a page :(
-            ReadMEM30(a, d+delta, s-delta);     // ie delta = 1, s = 4, so at d+1 there are 3 bytes of LSB so to be written at start so a
+        ReadMEM30(c30, a+s-delta, d, delta);         // at d there is one byte of MSB, so to be written at the end
+        if (cpu->bus == BUS_OK)               // test is mandatory when a long write cross a page :(
+            ReadMEM30(c30, a, d+delta, s-delta);     // ie delta = 1, s = 4, so at d+1 there are 3 bytes of LSB so to be written at start so a
     }
 #ifdef PAGE_CACHE30
-    if (System.bus == BUS_OK)
-        pc30_fill(pc30, d, cpu->fc, false);
+    if (cpu->bus == BUS_OK)
+        pc30_fill(c30, Mmu->rd, d, cpu->fc, false);
 #endif
-    System.dcycles += 2;
+    cpu->dcycles += 2;
 }
 
-#ifdef PAGE_CACHE30
-// last pc30 entry used to read code: avoids recomputing the entry
+// Mmu->code, last Mmu->rd entry used to read code: avoids recomputing the entry
 // for every word. A hit here is exactly a pc30_lookup hit (same entry:
 // same granule and same FC give the same index), so no effect on the ATC nor on
 // the cycles. Inline fast path: fetch30() in mem30.h.
-PC30Entry *pc30_code = NULL;
-#endif
 
-void fetchOp30(BYTE *a) {             // full function (the inline fast path is fetch30, mem30.h)
+void fetchOp30(CPU30 *c30, BYTE *a) {             // full function (the inline fast path is fetch30, mem30.h)
     const BYTE fcd = cpu->fc & 0x4;
     const BYTE fcp = fcd | 0x2;     // program space
     cpu->fc = fcp;
@@ -259,44 +254,63 @@ void fetchOp30(BYTE *a) {             // full function (the inline fast path is 
     cpu->ssw = 0x5000;         // ok for netbsd fetch fault read size W, fault stage B & C, rerun  (seek at address + 4)
     const DWORD pc = cpu->PC;
     if (pc & 0x00000001) {        // odd access as word
-        System.lastMEM = pc;                // address of last access for error, full 32 bist of it
-        System.lastRW = 0x10;               // read access
-        System.bus = ADDRESS_ERROR;
+        cpu->lastMEM = pc;                // address of last access for error, full 32 bist of it
+        cpu->lastRW = 0x10;               // read access
+        cpu->bus = ADDRESS_ERROR;
         cpu->ssw |= cpu->fc;                // keep fc for programm access, normal must know if User or Supervisor
     } else {
 #ifdef PAGE_CACHE30
-        PC30Entry *e = pc30_code;
-        if ((e != NULL) && (e->gen == pc30_gen) && (e->tag == ((pc & ~e->mask) | fcp)) &&
+        PC30Entry *e = Mmu->code;
+        if ((e != NULL) && (e->gen == Mmu->gen) && (e->tag == ((pc & ~e->mask) | fcp)) &&
             ((pc & e->mask) + 2 <= e->mask + 1)) {
             const BYTE *h = e->host + (pc & e->mask);
             PC30_STAT(pc30_hit++);
-            System.bus = BUS_OK;
+            cpu->bus = BUS_OK;
             a[0] = h[1];
             a[1] = h[0];
         } else {
             DWORD flags;                    // code in a watched granule: a hit as well (no data watch)
-            BYTE *h = pc30_lookup_w(pc30, pc, fcp, 2, &flags);
+            BYTE *h = pc30_lookup_w(c30, Mmu->rd, pc, fcp, 2, &flags);
             if (h) {
-                System.bus = BUS_OK;
+                cpu->bus = BUS_OK;
                 a[0] = h[1];
                 a[1] = h[0];
-                pc30_code = pc30_slot(pc30, pc, fcp);
+                Mmu->code = pc30_slot(Mmu->rd, pc, fcp);
             } else {
-                ReadMEM30(a, pc, 2);
-                if (System.bus == BUS_OK) {
-                    pc30_fill(pc30, pc, fcp, false);
-                    pc30_code = pc30_slot(pc30, pc, fcp);
+                ReadMEM30(c30, a, pc, 2);
+                if (cpu->bus == BUS_OK) {
+                    pc30_fill(c30, Mmu->rd, pc, fcp, false);
+                    Mmu->code = pc30_slot(Mmu->rd, pc, fcp);
                 }
             }
         }
 #else
-        ReadMEM30(a, pc, 2);
+        ReadMEM30(c30, a, pc, 2);
 #endif
     }
     cpu->fc = fcd | 0x1;      // data space
-    System.dcycles += 2;        // good cache hit ...
-    if (System.bus == BUS_OK) {
+    cpu->dcycles += 2;        // good cache hit ...
+    if (cpu->bus == BUS_OK) {
         cpu->PC += 2;
     }
 }
 
+#ifdef CPU30_MT
+// s98: host address of an operand in RAM for an atomic read-modify-write, translated as a write
+// (U and M set). NULL: not RAM, across 8 bytes, watched, or fault (the normal path deals with it).
+BYTE *Mem30_RmwPtr(CPU30 *c30, DWORD la, BYTE s) {
+    DWORD flags;
+    if ((la & 7) + s > 8) return NULL;                     
+    BYTE *h = pc30_lookup_w(c30, Mmu->wr, la, cpu->fc, s, &flags);
+    if (h) return flags ? NULL : h;
+    const BUS_STATE sb = cpu->bus;
+    cpu->bus = BUS_OK;
+    (void)Mmu30_Translate(c30, cpu->fc, la, true);
+    const bool ok = cpu->bus == BUS_OK;
+    cpu->bus = sb;
+    if (!ok) return NULL;
+    pc30_fill(c30, Mmu->wr, la, cpu->fc, true);
+    h = pc30_lookup_w(c30, Mmu->wr, la, cpu->fc, s, &flags);
+    return (h && !flags) ? h : NULL;
+}
+#endif

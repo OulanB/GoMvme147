@@ -82,8 +82,8 @@ typedef struct {
     SDWORD  timer_recv;
     int     timer_recv_result;
 
-    // deferred service (step 1): Cpu30_RunFor() accumulates cycles in acc and
-    // only calls Lance_DoTimers() when acc >= budget, budget being the
+    // deferred service (step 1): Io_Sync() / Io_Service() accumulate cycles in acc;
+    // Io_Service() only calls Lance_DoTimers() when acc >= budget, budget being the
     // nearest deadline (timers above and host network poll)
     SDWORD  acc;
     SDWORD  budget;
@@ -106,7 +106,7 @@ void Lance_Write(BYTE *dataPtr, WORD addr, BYTE s);
 void Lance_Read(BYTE *dataPtr, WORD addr, BYTE s);
 
 bool Lance_Busy(void);              // frame in progress or host frames queued (turbo)
-void Lance_DoTimers(void);          // when acc >= budget (Cpu30_RunFor / Io_DoTimers)
+void Lance_DoTimers(void);          // when acc >= budget (Io_Service)
 
 // receive a frame coming from the "wire" (without FCS): phase 2
 int  Lance_Receive(const BYTE *buf, int len);

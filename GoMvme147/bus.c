@@ -12,6 +12,7 @@
 
 #include "system.h"
 
+#ifndef CPU30_MT                                   // s98: cpu30_mt.c only takes the CPU accesses below
 // ROM banks (MVME147 sockets): bank 1 FF800000-FF9FFFFF (147Bug), bank 2 FFA00000-FFBFFFFF
 // (secondary: VxWorks boot ROM, OS-9 RomBug + ROM bootfile...). Each bank is a 2 MB buffer
 // filled with FF and loaded from the file of the ROM_BANK1 / ROM_BANK2 configuration line
@@ -141,6 +142,7 @@ BYTE *ReadPtrMEM30NOMMU(DWORD addr, DWORD len) {
     }
     return NULL;
 }
+#endif
 
 //
 // for read/write in CPU space (bug147 after Netbsd halt)
@@ -159,14 +161,14 @@ BYTE *ReadPtrMEM30NOMMU(DWORD addr, DWORD len) {
 #define CIR_OPADDR      0x1C    // RW 32
 
 // returns false -> bus error
-static bool CpuSpace_Read(BYTE *a, DWORD addr, BYTE s) {
+static bool CpuSpace_Read(CPU30 *c30, BYTE *a, DWORD addr, BYTE s) {
     fprintf(stderr, "CPU space Read at %08X:%d\n", addr, s);
     switch ((addr >> 16) & 0xF) {
         case 0x2:                                   // coprocesseur
             if ((((addr >> 13) & 7) == 1) && System.is68881) {
                 switch (addr & 0x1F) {
                     case CIR_RESPONSE:  *(WORD *)(a) = 0x0802; return true;   // Null, idle, done
-                    case CIR_SAVE:      *(WORD *)(a) = Fpu_SaveFormatWord(); return true;
+                    case CIR_SAVE:      *(WORD *)(a) = Fpu_SaveFormatWord(c30); return true;
                     case CIR_REGSELECT: *(WORD *)(a) = 0; return true;
                     default:            *(WORD *)(a) = 0; return true;
                 }
@@ -188,14 +190,15 @@ static bool CpuSpace_Write(BYTE *a, DWORD addr, BYTE s) {
     }
     return false;
 }
+#ifndef CPU30_MT
 //
 // read for 030 system
 //
-void ReadMEM30NOMMU(BYTE *dataPtr, DWORD addr, BYTE s) {
+void ReadMEM30NOMMU(CPU30 *c30, BYTE *dataPtr, DWORD addr, BYTE s) {
     if (addr < System.ramMax) {     // RAM
         if (System.Io.Vme.r.master_addr_mod.b == 0x80) { // no vme access
             if (addr >= System.size_ramIN) {
-                System.bus = BUS_ERROR;
+                c30->Cpu.bus = BUS_ERROR;
                 if (System.Io.Vme.r.timer_cfg.lbto != 2)
                     System.Io.Vme.r.bus_err_stat.lbto = 1;
                 return;
@@ -207,7 +210,7 @@ void ReadMEM30NOMMU(BYTE *dataPtr, DWORD addr, BYTE s) {
         } return;
     } else if (addr - System.fbBase < System.fbSize) {     // framebuffer: seen as VME RAM
         if (System.Io.Vme.r.master_addr_mod.b == 0x80) { // no vme access
-            System.bus = BUS_ERROR;
+            c30->Cpu.bus = BUS_ERROR;
             if (System.Io.Vme.r.timer_cfg.lbto != 2)
                 System.Io.Vme.r.bus_err_stat.lbto = 1;
             return;
@@ -217,7 +220,7 @@ void ReadMEM30NOMMU(BYTE *dataPtr, DWORD addr, BYTE s) {
             *dataPtr++ = System.ram[--addr];
         } return;
     } else if (addr < 0xFF800000) {     // nothing
-        System.bus = BUS_ERROR;
+        c30->Cpu.bus = BUS_ERROR;
         if (System.Io.Vme.r.master_addr_mod.b == 0x80) { // no vme access
             if (System.Io.Vme.r.timer_cfg.lbto != 2)
                 System.Io.Vme.r.bus_err_stat.lbto = 1;
@@ -235,7 +238,7 @@ void ReadMEM30NOMMU(BYTE *dataPtr, DWORD addr, BYTE s) {
         }
         return;
     } else if (addr < 0xFFFE0000) {     // reserved
-        System.bus = BUS_ERROR;
+        c30->Cpu.bus = BUS_ERROR;
         if (System.Io.Vme.r.timer_cfg.lbto != 2)
             System.Io.Vme.r.bus_err_stat.lbto = 1;
         return;
@@ -245,8 +248,11 @@ void ReadMEM30NOMMU(BYTE *dataPtr, DWORD addr, BYTE s) {
     } else if ((addr >= FB_EMFB_BASE) && (addr < FB_IO_END) && System.fbEnabled) {  // EMFB / EMKM
         Fb_IoRead(dataPtr, addr, s);
         return;
+    } else if ((addr - SMP_BASE < SMP_SIZE) && (Smp.n > 1)) {   // s95: SMP controller
+        Smp_IoRead(c30, dataPtr, addr, s);
+        return;
     } else if (addr < 0xFFFF0000) {     // nothing
-        System.bus = BUS_ERROR;
+        c30->Cpu.bus = BUS_ERROR;
         if (System.Io.Vme.r.timer_cfg.lbto != 2)
             System.Io.Vme.r.bus_err_stat.lbto = 1;
         return;
@@ -256,11 +262,11 @@ void ReadMEM30NOMMU(BYTE *dataPtr, DWORD addr, BYTE s) {
     }
 }
 
-void WriteMEM30NOMMU(BYTE *dataPtr, DWORD addr, BYTE s) {
+void WriteMEM30NOMMU(CPU30 *c30, BYTE *dataPtr, DWORD addr, BYTE s) {
     if (addr < System.ramMax) {     // RAM
         if (System.Io.Vme.r.master_addr_mod.b == 0x80) { // no vme access
             if (addr >= System.size_ramIN) {
-                System.bus = BUS_ERROR;
+                c30->Cpu.bus = BUS_ERROR;
                 if (System.Io.Vme.r.timer_cfg.lbto != 2)
                     System.Io.Vme.r.bus_err_stat.lbto = 1;
                 return;
@@ -272,19 +278,19 @@ void WriteMEM30NOMMU(BYTE *dataPtr, DWORD addr, BYTE s) {
         } return;
     } else if (addr - System.fbBase < System.fbSize) {     // framebuffer: seen as VME RAM
         if (System.Io.Vme.r.master_addr_mod.b == 0x80) { // no vme access
-            System.bus = BUS_ERROR;
+            c30->Cpu.bus = BUS_ERROR;
             if (System.Io.Vme.r.timer_cfg.lbto != 2)
                 System.Io.Vme.r.bus_err_stat.lbto = 1;
             return;
         }
+        Fb_MarkDirty(addr - System.fbBase, s);  // s86: dirty granules (before addr is moved)
         addr += s;
         while (s--) {
             System.ram[--addr] = *dataPtr++;
         }
-        Fb_Dirty = 1;
         return;
     } else if (addr < 0xFF800000) {     // nothing
-        System.bus = BUS_ERROR;
+        c30->Cpu.bus = BUS_ERROR;
         if (System.Io.Vme.r.master_addr_mod.b == 0x80) { // no vme access
             if (System.Io.Vme.r.timer_cfg.lbto != 2)
                 System.Io.Vme.r.bus_err_stat.lbto = 1;
@@ -294,7 +300,7 @@ void WriteMEM30NOMMU(BYTE *dataPtr, DWORD addr, BYTE s) {
         }
         return;
     } else if (addr < 0xFFC00000) {     // ROM
-        System.bus = BUS_ERROR;
+        c30->Cpu.bus = BUS_ERROR;
         if (System.Io.Vme.r.timer_cfg.lbto != 2)
             System.Io.Vme.r.bus_err_stat.lbto = 1;
         return;
@@ -308,6 +314,9 @@ void WriteMEM30NOMMU(BYTE *dataPtr, DWORD addr, BYTE s) {
     } else if ((addr >= FB_EMFB_BASE) && (addr < FB_IO_END) && System.fbEnabled) {  // EMFB / EMKM
         Fb_IoWrite(dataPtr, addr, s);
         return;
+    } else if ((addr - SMP_BASE < SMP_SIZE) && (Smp.n > 1)) {   // s95: SMP controller
+        Smp_IoWrite(c30, dataPtr, addr, s);
+        return;
     } else if (addr < 0xFFFF0000) {     // nothing
         if (System.Io.Vme.r.timer_cfg.lbto != 2)
             System.Io.Vme.r.bus_err_stat.lbto = 1;
@@ -318,10 +327,32 @@ void WriteMEM30NOMMU(BYTE *dataPtr, DWORD addr, BYTE s) {
     }
 }
 
-void ReadMEM30(BYTE *a, DWORD d, BYTE s) { // , BYTE fc) {
+#else
+// s98: one host thread per CPU: RAM directly (aligned words and long words in one access), devices,
+// controller and bus errors of the I/O space with the I/O lock
+static inline bool ram_mt(DWORD addr) {
+    return addr < System.ramMax && (addr < System.size_ramIN || System.Io.Vme.r.master_addr_mod.b != 0x80);
+}
+void ReadMEM30NOMMU(CPU30 *c30, BYTE *dataPtr, DWORD addr, BYTE s) {
+    if (ram_mt(addr) && ram_mt(addr + s - 1)) { mem30_load(dataPtr, &System.ram[addr], s); return; }
+    const int me = Smp_Index(c30);
+    Smp_Lock(me);
+    Bus_ReadNoMmu(c30, dataPtr, addr, s);
+    Smp_Unlock();
+}
+void WriteMEM30NOMMU(CPU30 *c30, BYTE *dataPtr, DWORD addr, BYTE s) {
+    if (ram_mt(addr) && ram_mt(addr + s - 1)) { mem30_store(&System.ram[addr], dataPtr, s); return; }
+    const int me = Smp_Index(c30);
+    Smp_Lock(me);
+    Bus_WriteNoMmu(c30, dataPtr, addr, s);
+    Smp_Unlock();
+}
+#endif
+
+void ReadMEM30(CPU30 *c30, BYTE *a, DWORD d, BYTE s) { // , BYTE fc) {
     DWORD ad = d;
-    System.bus = BUS_OK;
-    switch (System.Cpu.fc) {
+    c30->Cpu.bus = BUS_OK;
+    switch (c30->Cpu.fc) {
         case 0:
             fprintf(stderr, "read FC 0 user reserved ");
             if (System.Io.Vme.r.timer_cfg.lbto != 2) {
@@ -333,7 +364,7 @@ void ReadMEM30(BYTE *a, DWORD d, BYTE s) { // , BYTE fc) {
             return;
         case 1:
         case 2:
-            ad = Mmu30_Translate(System.Cpu.fc, d, false);
+            ad = Mmu30_Translate(c30, c30->Cpu.fc, d, false);
             break;
         case 3:
             fprintf(stderr, "read FC 3 user reserved ");
@@ -355,28 +386,28 @@ void ReadMEM30(BYTE *a, DWORD d, BYTE s) { // , BYTE fc) {
             return;
         case 5:
         case 6:
-            ad = Mmu30_Translate(System.Cpu.fc, d, false);
+            ad = Mmu30_Translate(c30, c30->Cpu.fc, d, false);
             break;
         default:
-            if (CpuSpace_Read(a, d, s)) return;
+            if (CpuSpace_Read(c30, a, d, s)) return;
             goto bus_error;
             break;      // no translation .....
     }
-    if (System.bus != BUS_OK) goto bus_error;
-    ReadMEM30NOMMU(a, ad, s);
-    if (System.bus == BUS_OK) return;
+    if (c30->Cpu.bus != BUS_OK) goto bus_error;
+    ReadMEM30NOMMU(c30, a, ad, s);
+    if (c30->Cpu.bus == BUS_OK) return;
 bus_error:
-    System.lastMEM = d;             // address of last access for error, full 32 bits of it
-    System.lastRW = 0x10;           // read access
-    System.bus = BUS_ERROR;
-    System.Cpu.ssw |= System.Cpu.fc;
+    c30->Cpu.lastMEM = d;             // address of last access for error, full 32 bits of it
+    c30->Cpu.lastRW = 0x10;           // read access
+    c30->Cpu.bus = BUS_ERROR;
+    c30->Cpu.ssw |= c30->Cpu.fc;
     return;
 }
 
-void WriteMEM30(BYTE *a, DWORD d, BYTE s) { // , BYTE fc) {
+void WriteMEM30(CPU30 *c30, BYTE *a, DWORD d, BYTE s) { // , BYTE fc) {
     DWORD ad = d;
-    System.bus = BUS_OK;
-    switch (System.Cpu.fc) {
+    c30->Cpu.bus = BUS_OK;
+    switch (c30->Cpu.fc) {
         case 0:
             fprintf(stderr, "write FC 0 reserved ");
             if (System.Io.Vme.r.timer_cfg.lbto != 2) {
@@ -388,7 +419,7 @@ void WriteMEM30(BYTE *a, DWORD d, BYTE s) { // , BYTE fc) {
             return;
         case 1:
         case 2:
-            ad = Mmu30_Translate(System.Cpu.fc, d, true);
+            ad = Mmu30_Translate(c30, c30->Cpu.fc, d, true);
             break;
         case 3:
             fprintf(stderr, "write FC 3 reserved ");
@@ -410,67 +441,77 @@ void WriteMEM30(BYTE *a, DWORD d, BYTE s) { // , BYTE fc) {
             return;
         case 5:
         case 6:
-            ad = Mmu30_Translate(System.Cpu.fc, d, true);
+            ad = Mmu30_Translate(c30, c30->Cpu.fc, d, true);
             break;
         default:
             if (CpuSpace_Write(a, d, s)) return;
             goto bus_error;
     }
-    if (System.bus != BUS_OK) goto bus_error;
+    if (c30->Cpu.bus != BUS_OK) goto bus_error;
         
-    WriteMEM30NOMMU(a, ad, s);
-    if (System.bus == BUS_OK) return;
+    WriteMEM30NOMMU(c30, a, ad, s);
+    if (c30->Cpu.bus == BUS_OK) return;
 bus_error:
-    System.lastMEM = d;             // address of last access for error, full 32 bits of it
-    System.lastRW = 0x00;           // write access
-    System.bus = BUS_ERROR;
-    System.Cpu.ssw |= System.Cpu.fc;
+    c30->Cpu.lastMEM = d;             // address of last access for error, full 32 bits of it
+    c30->Cpu.lastRW = 0x00;           // write access
+    c30->Cpu.bus = BUS_ERROR;
+    c30->Cpu.ssw |= c30->Cpu.fc;
 }
 
+#ifndef CPU30_MT
 static void PeekMEM30MMU(BYTE *dataPtr, DWORD addr, BYTE s) {
-    DWORD ad = Mmu30_FindTranslate(System.Cpu.fc, addr, false);
+    CPU30 *const c30 = Dbg_Cpu;                 // s96: CPU shown by the debugger (CPU 0 by default)
+    DWORD ad = Mmu30_FindTranslate(c30, c30->Cpu.fc, addr, false);
     if (ad == 0xFFFFFFFF) {
         System.bus_peek = BUS_ERROR;
         fprintf(stderr, "peek no translation from MMU for %06X\n", addr & 0x00FFFFFF);
         return;
     }
-    ReadMEM30NOMMU(dataPtr, ad, s);
-    if (System.bus != BUS_OK) {
+    ReadMEM30NOMMU(c30, dataPtr, ad, s);
+    if (c30->Cpu.bus != BUS_OK) {
         System.bus_peek = BUS_ERROR;
         fprintf(stderr, "peek bus error at %06X for %08X\n", ad, addr);
     }
 }
 
 BYTE PeekBYTE(DWORD addr, BYTE fc) {
+    CPU30 *const c30 = Dbg_Cpu;                 // s96: CPU shown by the debugger (CPU 0 by default)
     System.bus_peek = BUS_OK;
     BYTE b;
-    BUS_STATE bus_cur = System.bus;
-    BYTE fc_cur = System.Cpu.fc;
-    System.Cpu.fc = fc;
+    BUS_STATE bus_cur = c30->Cpu.bus;
+    BYTE fc_cur = c30->Cpu.fc;
+    c30->Cpu.fc = fc;
     PeekMEM30MMU((BYTE *)&b, addr, 1);
-    System.Cpu.fc = fc_cur;
-    System.bus = bus_cur;
+    c30->Cpu.fc = fc_cur;
+    c30->Cpu.bus = bus_cur;
     return b;
 }
 WORD PeekWORD(DWORD addr, BYTE fc) {
+    CPU30 *const c30 = Dbg_Cpu;                 // s96: CPU shown by the debugger (CPU 0 by default)
     System.bus_peek = BUS_OK;
     WORD w;
-    BUS_STATE bus_cur = System.bus;
-    BYTE fc_cur = System.Cpu.fc;
-    System.Cpu.fc = fc;
+    BUS_STATE bus_cur = c30->Cpu.bus;
+    BYTE fc_cur = c30->Cpu.fc;
+    c30->Cpu.fc = fc;
     PeekMEM30MMU((BYTE *)&w, addr, 2);
-    System.Cpu.fc = fc_cur;
-    System.bus = bus_cur;
+    c30->Cpu.fc = fc_cur;
+    c30->Cpu.bus = bus_cur;
     return w;
 }
 DWORD PeekDWORD(DWORD addr, BYTE fc) {
+    CPU30 *const c30 = Dbg_Cpu;                 // s96: CPU shown by the debugger (CPU 0 by default)
     System.bus_peek = BUS_OK;
     DWORD dw;
-    BUS_STATE bus_cur = System.bus;
-    BYTE fc_cur = System.Cpu.fc;
-    System.Cpu.fc = fc;
+    BUS_STATE bus_cur = c30->Cpu.bus;
+    BYTE fc_cur = c30->Cpu.fc;
+    c30->Cpu.fc = fc;
     PeekMEM30MMU((BYTE *)&dw, addr, 4);
-    System.Cpu.fc = fc_cur;
-    System.bus = bus_cur;
+    c30->Cpu.fc = fc_cur;
+    c30->Cpu.bus = bus_cur;
     return dw;
 }
+
+// s98: for cpu30_mt.c, whose own ReadMEM30NOMMU / WriteMEM30NOMMU have another name
+void Bus_ReadNoMmu(CPU30 *c30, BYTE *dataPtr, DWORD addr, BYTE s)  { ReadMEM30NOMMU(c30, dataPtr, addr, s); }
+void Bus_WriteNoMmu(CPU30 *c30, BYTE *dataPtr, DWORD addr, BYTE s) { WriteMEM30NOMMU(c30, dataPtr, addr, s); }
+#endif

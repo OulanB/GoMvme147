@@ -58,7 +58,7 @@ void Pcc_AbortReset(void) {
     Pcc->r.abort_int_ctrl.b = 0;
     System.Io.int_enable[IO_INT_ABORT] = false;
     Io_Int(IO_INT_ABORT, false);
-    System.Io.irq_dirty = true;
+    Io_IrqChanged();
 }
 
 
@@ -477,7 +477,7 @@ void Pcc_Write(int reg, BYTE data) {
 #ifdef DEBUG_SCSI
             fprintf(stderr, "Scsi interrupt control <- %02X\n", Pcc->r.scsi_int_ctrl.b);
 #endif
-//            if (Pcc->r.scsi_int_ctrl.b == 0x08) System.Cpu.desassOk = true;
+//            if (Pcc->r.scsi_int_ctrl.b == 0x08) CPU0->Cpu.desassOk = true;
             break;
         case 0x2B:      //  Slave base address
             Pcc->r.slave_base_adr.b = data;
@@ -525,7 +525,7 @@ void Pcc_Write(int reg, BYTE data) {
         case 0x2F:      //  revision level Read only
             break;
     }
-    System.Io.irq_dirty = true;   // Io_Irq_Changed();               // masks / IL / vectors may have changed
+    Io_IrqChanged();       // masks / IL / vectors may have changed
 }
 
 BYTE Pcc_Read(int reg) {
@@ -769,7 +769,7 @@ BYTE Pcc_Read(int reg) {
 #endif
             break;
         case 0x2B:      //  Slave base address
-            data = Pcc->r.slave_base_adr.b | (System.Io.vector & 0xF);
+            data = Pcc->r.slave_base_adr.b | (CPU0->Cpu.irq.vector & 0xF);
 //            fprintf(stderr, "Slave base address -> %02X\n", data);
             break;
         case 0x2C:      //  S/W interrupt 1 control
@@ -811,6 +811,27 @@ void Pcc_Dma_Drq(bool level) {      // called from SCSI ...
     }
 }
 
+
+// s88 (B1): CPU cycles until the next PCC event, the 160 kHz tick on which a counting
+// timer overflows (count 0xFFFF before the tick: ovf++, reload, interrupt, watchdog).
+// The other ticks only increment the counts (or reload a disabled timer): they are done
+// late, in a row, by Pcc_DoTimers. ~0 if no timer counts. tcycles must be up to date.
+uint64_t Pcc_CyclesToEvent(void) {
+    uint64_t ticks = ~(uint64_t)0;
+    if (Pcc->r.timer1_ctrl.enable && Pcc->r.timer1_ctrl.enacnt) {
+        uint64_t t = (uint64_t)(0xFFFFu - (Pcc->r.timer1_count_w & 0xFFFFu)) + 1u;
+        if (t < ticks) ticks = t;
+    }
+    if (Pcc->r.timer2_ctrl.enable && Pcc->r.timer2_ctrl.enacnt) {
+        uint64_t t = (uint64_t)(0xFFFFu - (Pcc->r.timer2_count_w & 0xFFFFu)) + 1u;
+        if (t < ticks) ticks = t;
+    }
+    if (ticks == ~(uint64_t)0)
+        return ticks;
+    uint64_t c = ticks * (uint64_t)Pcc->cycles160k;
+    uint64_t done = (uint64_t)(Pcc->tcycles > 0 ? Pcc->tcycles : 0);
+    return (c > done) ? c - done : 0;
+}
 
 void Pcc_DoTimers(int cycles) {
     Pcc->tcycles += cycles;
